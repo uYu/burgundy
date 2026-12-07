@@ -1,0 +1,16 @@
+{
+  "name": "burgundy-keep",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/serve.mjs",
+    "monitor": "node scripts/monitor.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "node scripts/build.mjs --test && node --test tests/bridge.mjs tests/decision.mjs && node --test tests/confirmation.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

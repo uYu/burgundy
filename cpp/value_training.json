@@ -1,0 +1,97 @@
+{
+  "architecture": "shared seat MLP, 83/117 inputs -> 32 ReLU -> point correction",
+  "objective": "handcrafted points + learned residual; final scores, margins and same-position action preferences",
+  "teacher": "standard tactical, with seeded exploratory and fixed 8-simulation heuristic ISMCTS variants",
+  "seeds": {
+    "train": 100000,
+    "validation": 1000000,
+    "test": 3000000
+  },
+  "games": {
+    "train": 4096,
+    "validation": 512,
+    "test": 512
+  },
+  "positions": {
+    "train": 301516,
+    "validation": 37464,
+    "test": 37961
+  },
+  "teacher_scores": {
+    "train": {
+      "mean": 174.5142822265625,
+      "maximum": 251,
+      "share_over_200": 0.0780029296875
+    },
+    "validation": {
+      "mean": 174.6708984375,
+      "maximum": 229,
+      "share_over_200": 0.0732421875
+    },
+    "test": {
+      "mean": 173.5068359375,
+      "maximum": 237,
+      "share_over_200": 0.0703125
+    }
+  },
+  "preference_pairs": {
+    "train": 155808,
+    "validation": 19563,
+    "test": 19451
+  },
+  "weight_seed": 20261130,
+  "data_id": "9af5477575fb0604",
+  "epochs": 45,
+  "best_epoch": 11,
+  "weights_sha256": "75b23ae1dfeb55c942d99181eeb11f06d4df1a9503793bd74edbee85a4ba579b",
+  "metrics": {
+    "validation": {
+      "model": {
+        "score_mae": 10.319723129272461,
+        "margin_mae": 14.813407897949219,
+        "phase1_margin_mae": 18.173564910888672,
+        "phase1_score_mae": 12.703827857971191
+      },
+      "handcrafted": {
+        "score_mae": 26.35323143005371,
+        "margin_mae": 15.566313743591309,
+        "phase1_margin_mae": 19.175662994384766,
+        "phase1_score_mae": 16.361835479736328
+      },
+      "teacher_pair_agreement": {
+        "model": 0.7271124124526978,
+        "handcrafted": 0.7851300835609436
+      },
+      "absolute_margin_correction_points_p50_p95_max": [
+        5.029808044433594,
+        14.068690299987793,
+        28.23419189453125
+      ],
+      "export_max_error_points": 3.0517578125e-05
+    },
+    "test": {
+      "model": {
+        "score_mae": 9.964049339294434,
+        "margin_mae": 13.65488052368164,
+        "phase1_margin_mae": 17.626928329467773,
+        "phase1_score_mae": 12.763086318969727
+      },
+      "handcrafted": {
+        "score_mae": 26.709104537963867,
+        "margin_mae": 14.69653606414795,
+        "phase1_margin_mae": 18.565261840820312,
+        "phase1_score_mae": 16.890609741210938
+      },
+      "teacher_pair_agreement": {
+        "model": 0.723021924495697,
+        "handcrafted": 0.7820934653282166
+      },
+      "absolute_margin_correction_points_p50_p95_max": [
+        5.0867462158203125,
+        14.740341186523438,
+        32.54023742675781
+      ],
+      "export_max_error_points": 3.0517578125e-05
+    }
+  }
+}

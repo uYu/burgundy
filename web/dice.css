@@ -1,0 +1,312 @@
+.table-choice {
+  margin: 8px 0;
+  padding: 9px 11px;
+  border: 1px solid #cbb99c;
+  border-radius: 5px;
+  background: #fff8e9;
+  color: #574330;
+}
+.choice-message {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.choice-message button {
+  flex: none;
+  color: var(--wine);
+  text-decoration: underline;
+}
+.table-choice .choices {
+  margin-top: 8px;
+}
+.action-confirmation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px 16px;
+  border-inline-start: 3px solid var(--wine);
+}
+.confirmation-summary {
+  display: flex;
+  flex: 1 1 190px;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.confirmation-summary strong {
+  color: var(--wine);
+  font: 700 16px/1.4 var(--serif);
+}
+.confirmation-summary p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+.confirmation-art {
+  --goods-size: 34px;
+  flex: none;
+}
+.confirmation-art .good-type,
+.confirmation-art .good-tag b {
+  display: none;
+}
+.confirmation-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.confirmation-controls button {
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.confirmation-controls button:not(.primary) {
+  border: 1px solid var(--line);
+}
+.turn .die-btn {
+  padding: 4px 5px 3px;
+  gap: 3px;
+  border-radius: 6px;
+}
+.turn .die-btn.chosen {
+  border-color: #874354;
+  background: #f4e8e8;
+}
+.turn .die-btn:not(:disabled):hover {
+  border-color: #9b6a78;
+}
+.die-state {
+  min-width: 3em;
+  color: #62594b;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.chosen .die-state {
+  color: var(--wine);
+  font-weight: 700;
+}
+.spent .die-state {
+  color: #6f685e;
+  text-decoration: line-through;
+}
+.spent .die {
+  opacity: 0.62;
+  filter: grayscale(1);
+}
+.move-reason {
+  display: block;
+  color: #746b5e;
+  font-weight: 400;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.board-decision-key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 15px;
+  padding: 6px 10px;
+  background: #f8f4e8;
+  color: #504638;
+  font-size: 12px;
+}
+.board-decision-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.board-decision-key i,
+.hex .cell-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font: 700 10px/1 var(--sans);
+}
+.board-decision-key .key-match {
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--wine);
+}
+.board-decision-key .key-ready,
+.hex.target-ready .cell-mark {
+  background: #345c49;
+  color: #fffbea;
+}
+.board-decision-key .key-adjust,
+.hex.target-adjust .cell-mark {
+  color: #503615;
+  background: #ffecb9;
+  border: 1px solid #96713a;
+}
+.hex.target-muted {
+  --cell-shade: #241c1a1a;
+}
+.hex.target-match {
+  background: var(--match-ink, #65253a);
+}
+.hex.target-match .hex-face {
+  inset: 2px;
+}
+.hex.target-ready {
+  background: #325d45;
+}
+.hex.target-ready .hex-face {
+  inset: 3px;
+}
+.placing .hex.target-adjust:not(.pending-target) {
+  background: #815114;
+}
+.placing .hex.target-adjust:not(.pending-target) .hex-face {
+  inset: 3px;
+}
+.placing .hex.target-muted {
+  opacity: 0.62;
+}
+.hex.target-ready .cell-mark {
+  box-shadow: 0 0 0 1px #fff5d8;
+}
+.hex.target-ready::before,
+.hex.pending-target::before,
+.hex:focus-visible::before {
+  content: '';
+  position: absolute;
+  inset: 1.5px;
+  clip-path: var(--hex);
+  background: #fff5d8;
+}
+.hex.pending-target {
+  background: var(--wine);
+}
+.hex.pending-target .hex-face {
+  inset: 4px;
+}
+.market .market-tile.pending-target {
+  outline: 2px solid var(--wine);
+  outline-offset: 0;
+}
+.hex.same-face .cell-value {
+  color: var(--wine2);
+  isolation: isolate;
+}
+.hex.same-face .cell-value::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1.36em;
+  height: 1.36em;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  background: #fff5dcdf;
+  z-index: -1;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.hex .cell-mark {
+  position: absolute;
+  left: 5%;
+  top: 51%;
+  transform: translateY(-50%);
+  width: clamp(13px, 2.7cqi, 17px);
+  height: clamp(13px, 2.7cqi, 17px);
+}
+.placing .hex:is(.target-ready, .target-adjust) .hex-face {
+  padding-bottom: 17%;
+}
+.placing .hex .placement-cost {
+  inset: auto auto 13% 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  height: auto;
+  padding: 2px 4px;
+  border-radius: 8px;
+  font-size: clamp(9px, 1.8cqi, 12px);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.hex:not(:disabled):focus-visible {
+  background: #472337;
+}
+.hex:not(:disabled):focus-visible .hex-face {
+  inset: 4px;
+}
+@media (max-width: 400px) {
+  .turn .die-btn {
+    padding: 3px;
+  }
+  .hex .cell-mark {
+    width: 12px;
+    height: 12px;
+    font-size: 9px;
+    left: 4%;
+  }
+}
+.depot-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 3px;
+  color: var(--wine);
+  font-weight: 600;
+}
+.depot-link:hover {
+  text-decoration: underline;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .new-roll .die {
+    animation: roll-in 420ms ease-out both;
+  }
+  .new-roll .die-btn:nth-child(2) .die {
+    animation-delay: 45ms;
+  }
+  .die-played {
+    animation: spend-die 300ms ease-out;
+  }
+  .new-delivery,
+  .bonus-revealed,
+  .turn-start {
+    animation: turn-arrival 360ms ease-out;
+  }
+}
+@keyframes roll-in {
+  0% {
+    transform: translateY(-6px) rotate(-20deg);
+    opacity: 0.45;
+  }
+  58% {
+    transform: translateY(1px) rotate(6deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes spend-die {
+  0% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  55% {
+    transform: scale(0.92);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes turn-arrival {
+  from {
+    opacity: 0.55;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

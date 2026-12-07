@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { decisionHints } from '../web/decision.js'
+import { board, estate, market, seats, turn } from '../web/view.js'
+
+function example() {
+  const layout = [2, 3, 2, 5, 6].map((face, i) => [i, 0, face, 0])
+  const player = {
+    map: 1,
+    estate: [null, null, null, null, { color: 0, name: '城堡' }],
+    used: [0, 0],
+    dice: [2, 5],
+    silver: 2,
+    workers: 1,
+    storage: [],
+    goods: [0, 0, 0, 0, 0, 0],
+    sold: [0, 0, 0, 0, 0, 0],
+    score: 0,
+    ships: 0,
+  }
+  return {
+    active: 0,
+    finished: false,
+    effect: 0,
+    players: [player, { ...player }],
+    boards: [layout],
+    depots: Array.from({ length: 7 }, () => []),
+    depotGoods: Array.from({ length: 6 }, () => Array(6).fill(0)),
+    actions: [
+      { kind: 'take', die: 0, depot: 1, workers: 0 },
+      { kind: 'take', die: 0, depot: 2, workers: 1 },
+      { kind: 'take', die: 1, depot: 4, workers: 0 },
+      { kind: 'buy', die: -1, depot: 0, workers: 0 },
+      { kind: 'buy', die: -1, depot: 6, workers: 0 },
+    ],
+  }
+}
+test('The selected die highlights its own depot and same-number empty cells', () => {
+  const s = example()
+  const a = decisionHints(s, 0, true),
+    b = decisionHints(s, 1, true)
+  assert.equal(a.face, 2)
+  assert.equal(a.depots[1].tone, 'ready')
+  assert.equal(a.depots[1].sameFace, true)
+  assert.deepEqual(a.depots[2], { tone: 'adjust', sameFace: false, workers: 1 })
+  assert.equal(a.depots[4].tone, 'muted')
+  assert.equal(
+    a.depots[0].tone,
+    'muted',
+    'Independent silver purchase must not look like a die action',
+  )
+  assert.equal(a.depots[6].tone, 'neutral')
+  assert.deepEqual(
+    a.cells.map((h) => h.tone),
+    ['match', 'muted', 'match', 'muted', 'neutral'],
+  )
+  assert.equal(b.face, 5)
+  assert.equal(b.depots[4].tone, 'ready')
+  assert.deepEqual(
+    b.cells.map((h) => h.tone),
+    ['muted', 'muted', 'muted', 'match', 'neutral'],
+  )
+})
+test('Placement feedback distinguishes empty matching cells, legal placement, and worker cost', () => {
+  const s = example()
+  s.actions.push(
+    { kind: 'place', die: 0, cell: 0, workers: 0 },
+    { kind: 'place', die: 0, cell: 1, workers: 2 },
+    { kind: 'place', die: 0, cell: 1, workers: 1 },
+    { kind: 'place', die: 0, cell: 3, workers: 0 },
+  )
+  const { cells } = decisionHints(s, 0, true)
+  assert.deepEqual(
+    cells.map((h) => h.tone),
+    ['ready', 'adjust', 'match', 'ready', 'neutral'],
+  )
+  assert.equal(cells[1].workers, 1)
+  assert.equal(
+    cells[3].sameFace,
+    false,
+    'Knowledge may give a free off-face placement',
+  )
+  assert.match(board(s, 0, 0, true), /花费 1 名工人可建造/)
+  assert.doesNotMatch(board(s, 1, 0, true), /target-(?:ready|match|adjust)/)
+  assert.doesNotMatch(
+    board(s, 0, 0, true, true),
+    /target-(?:ready|match|adjust)/,
+  )
+})
+test('AI, completed games, spent dice, purchases and bonus actions have distinct guidance', () => {
+  const s = example()
+  assert.equal(decisionHints(s, 0, false).mode, 'idle')
+  s.finished = true
+  assert.equal(decisionHints(s, 0, true).mode, 'idle')
+  s.finished = false
+  s.players[0].used = [1, 0]
+  assert.equal(decisionHints(s, 0, true).mode, 'idle')
+  s.players[0].used = [1, 1]
+  const purchase = decisionHints(s, 0, true)
+  assert.equal(purchase.mode, 'purchase')
+  assert.equal(purchase.depots[6].tone, 'ready')
+  assert.equal(purchase.depots[0].tone, 'ready')
+  assert.ok(purchase.cells.every((h) => h.tone === 'neutral'))
+  s.effect = 7
+  s.actions = [{ kind: 'collect', die: -1, depot: 3, depot2: 4, mask: 1 }]
+  s.depotGoods[4][0] = 2
+  const ship = decisionHints(s, 0, true)
+  assert.equal(ship.mode, 'bonus')
+  assert.equal(ship.depots[4].tone, 'ready')
+  assert.equal(ship.depots[3].tone, 'muted')
+  s.effect = 6
+  s.actions = [{ kind: 'place', die: -1, cell: 0, workers: 0 }]
+  const hall = decisionHints(s, 0, true)
+  assert.equal(hall.cells[0].tone, 'ready')
+  assert.ok(hall.depots.every((h) => h.tone === 'neutral'))
+})
+test('Action panel labels selection, spent dice and the reason building is unavailable', () => {
+  const s = example(),
+    g = { humans: 1 }
+  const initial = turn(s, g, 0, true, false)
+  assert.match(initial, /已选中/)
+  assert.match(initial, /可选/)
+  assert.match(initial, /预备区为空/)
+  s.players[0].used[0] = 1
+  const next = turn(s, g, 1, true, false)
+  assert.match(
+    next,
+    /aria-pressed="false" aria-label="第 1 枚骰子，2 点，已用"/,
+  )
+  assert.match(
+    next,
+    /aria-pressed="true" aria-label="第 2 枚骰子，5 点，已选中"/,
+  )
+  s.effect = 6
+  assert.doesNotMatch(turn(s, g, 1, true, false), /aria-pressed="true"/)
+})
+
+test('The market moves its primary outline with the die and labels goods independently', () => {
+  const s = example()
+  s.depotGoods[5][0] = 1
+  const marketTwo = market(s, 0, true)
+  const marketFive = market(s, 1, true)
+  assert.equal((marketTwo.match(/class="depot depot-match"/g) || []).length, 1)
+  assert.match(marketTwo, /class="depot depot-match" aria-label="二号仓"/)
+  assert.match(marketFive, /class="depot depot-match" aria-label="五号仓"/)
+  assert.match(marketTwo, /class="cargo-label">货物<\/span>/)
+  s.effect = 7
+  s.actions = [{ kind: 'collect', die: -1, depot: 4, depot2: 5, mask: 1 }]
+  const loading = market(s, 0, true)
+  assert.match(loading, /data-cmd="cargo:5"/)
+  assert.doesNotMatch(loading, /data-cmd="cargo:4"/)
+})
+
+test('An opponent estate is discoverable, inspectable and leads back to the active estate', () => {
+  const s = example(),
+    g = { humans: 1 }
+  const roster = seats(s, g, 0)
+  assert.match(roster, /aria-controls="estate-panel"/)
+  assert.match(roster, /查看领地/)
+  const viewingOpponent = seats(s, g, 1)
+  assert.match(viewingOpponent, /data-cmd="seat:0"[^>]*aria-pressed="false"[^>]*aria-current="true"/)
+  assert.match(viewingOpponent, /data-cmd="seat:1"[^>]*aria-pressed="true"/)
+  assert.doesNotMatch(viewingOpponent, /data-cmd="seat:1"[^>]*aria-current=/)
+  assert.doesNotMatch(seats({ ...s, finished: true }, g, 1), /aria-current=/)
+  s.players[1].workers = 7
+  const own = estate(s, g, 0, 0, true)
+  assert.match(own, /<span>工人<\/span><b>1<\/b>/)
+  const away = estate(s, g, 1, 0, true)
+  assert.match(away, /<span>工人<\/span><b>7<\/b>/)
+  assert.match(away, /菲利普的领地/)
+  assert.match(away, /返回我的领地/)
+  assert.doesNotMatch(away, /class="hex c\d target-(?:ready|match|adjust)/)
+})
+
+test('Market, reserve and built tiles expose their own rule text for hover and focus', () => {
+  const s = example()
+  const warehouse = {
+    color: 4,
+    kind: 1,
+    name: '仓库',
+    desc: '可立即售出仓储中任意一种货物，按整叠计分并获得银币。',
+  }
+  const knowledge = {
+    color: 5,
+    kind: 16,
+    name: '知识 16',
+    desc: '终局时，庄园内每座仓库得 4 分。',
+  }
+  s.depots[5] = [warehouse]
+  s.depots[6] = [knowledge]
+  s.players[0].storage = [knowledge]
+  s.players[0].estate[0] = warehouse
+  const supply = market(s, 0, true)
+  for (const [html, cmd, tile] of [
+    [supply, 'depot:5:0', warehouse],
+    [supply, 'depot:6:0', knowledge],
+    [estate(s, { humans: 1 }, 0, 0, true), 'storage:0', knowledge],
+    [board(s, 0, 0, true), 'cell:0', warehouse],
+  ]) {
+    const button = html.match(
+      new RegExp('<button[^>]*data-cmd="' + cmd + '"[^>]*>'),
+    )?.[0]
+    assert.ok(button?.includes(`data-tile-name="${tile.name}"`))
+    assert.ok(button.includes(`aria-description="${tile.desc}"`))
+    assert.doesNotMatch(button, / title=/)
+  }
+})

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#582338">
+    <title>双人对测记分牌 · 勃艮第城堡</title>
+    <link rel="stylesheet" href="/monitor.css">
+    <script type="module" src="/monitor.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="brand">勃艮第城堡</span>
+        <span id="status" role="status">正在连接</span>
+      </header>
+      <h1>双人对测记分牌</h1>
+      <section class="series" aria-labelledby="series-title">
+        <div class="section-head">
+          <h2 id="series-title">大局比分</h2>
+          <span id="series-progress">等待赛程</span>
+        </div>
+        <div class="scoreline">
+          <div><strong id="wins-a">–</strong><span class="engine-a">棋手一</span></div>
+          <span class="divider" aria-hidden="true">∶</span>
+          <div><strong id="wins-b">–</strong><span class="engine-b">棋手二</span></div>
+        </div>
+      </section>
+      <section class="game" aria-labelledby="game-title">
+        <div class="section-head">
+          <h2 id="game-title">本局得分</h2>
+          <span id="round">等待开局</span>
+        </div>
+        <div class="game-totals">
+          <div><span class="legend first"></span><span class="engine-a">棋手一</span><strong id="score-a">–</strong><small id="seat-a"></small></div>
+          <div><span class="legend second"></span><span class="engine-b">棋手二</span><strong id="score-b">–</strong><small id="seat-b"></small></div>
+        </div>
+        <div class="trend-head">
+          <h3>累计得分走势</h3>
+          <select id="trend-game" aria-label="选择走势图场次"><option value="">当前局</option></select>
+        </div>
+        <div id="plot-window" tabindex="0" aria-label="25 轮得分图，可横向滚动">
+          <svg id="plot" viewBox="0 0 720 246" role="img" aria-label="双方累计得分，横轴为第 1 至 25 轮"></svg>
+        </div>
+        <div class="latest" id="latest" hidden>
+          <div><span>最近行动</span><span id="steps"></span></div>
+          <p id="move"></p>
+        </div>
+      </section>
+      <section class="results" aria-labelledby="results-title">
+        <div class="section-head"><h2 id="results-title">完赛记录</h2></div>
+        <p id="empty-results">首局结束后显示结果。</p>
+        <table hidden id="records">
+          <thead><tr><th scope="col">场次</th><th scope="col" class="engine-a">棋手一</th><th scope="col" class="engine-b">棋手二</th><th scope="col">胜者</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </main>
+  </body>
+</html>

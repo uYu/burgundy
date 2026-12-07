@@ -1,0 +1,279 @@
+.market .depot-area,
+.market .black-market {
+  container-type: inline-size;
+}
+.market .depot-area {
+  display: grid;
+  min-width: 0;
+}
+.market .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: #655238;
+}
+.market .depots {
+  gap: 1px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(min-content, 1fr));
+  background: #d2c5ad;
+}
+.market .depot-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  grid-template-rows: auto minmax(min-content, 1fr) auto;
+  row-gap: 6px;
+}
+.market .depot {
+  position: relative;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: 1 / span 3;
+  row-gap: inherit;
+  padding: 10px clamp(6px, 1.4cqi, 11px) 7px;
+  background: #f9f5eb;
+}
+.market .depot-id {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+  color: #574c39;
+  font-size: clamp(14px, 2.6cqi, 17px);
+}
+.market .depot-id strong {
+  font-weight: 650;
+  white-space: nowrap;
+}
+.depot-status {
+  margin-inline-start: auto;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: clamp(11px, 2cqi, 13px);
+  color: #67563a;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.market .depot-muted {
+  background: #f2eee5;
+}
+.market .depot-ready {
+  background: #f4f3e8;
+}
+.market .depot-ready .depot-status {
+  color: #3d644f;
+  background: #e4eadb;
+}
+.market .depot-adjust .depot-status {
+  color: #60431f;
+  background: #fae8b8;
+}
+.market .depot-match {
+  z-index: 1;
+  background: #fff5e5;
+  box-shadow: inset 0 0 0 2.5px var(--wine);
+}
+.market .depot-match .depot-id {
+  color: var(--wine);
+}
+.market .depot-match .depot-status {
+  background: var(--wine);
+  color: #fff8e9;
+  font-weight: 650;
+}
+.market .depot-match .die {
+  --pip: #fff0d6;
+  border-color: #743448;
+  background: var(--wine);
+}
+.market .depot .depot-tiles {
+  --columns: 2;
+  align-content: center;
+  align-items: start;
+  gap: 6px var(--tile-gap);
+  margin: 0;
+}
+.market .depot .depot-tiles[data-stock='1'] {
+  --columns: 1;
+}
+.market .depot-tiles {
+  --tile-gap: clamp(4px, 1cqi, 8px);
+}
+.market .market-tile {
+  flex: 0 1 calc((100% + var(--tile-gap)) / var(--columns) - var(--tile-gap));
+  min-width: 0;
+  max-width: clamp(62px, 17cqi, 104px);
+  min-height: 44px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  gap: 2px;
+  color: #4a4235;
+  border-radius: 4px;
+}
+.market .market-tile .tile {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 144 / 166;
+}
+.market .market-tile small {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: clamp(12px, 2.3cqi, 15px);
+  line-height: 1.3;
+}
+.market .market-tile:focus-visible,
+.market .load-cargo:focus-visible {
+  outline-offset: 0;
+}
+.market .inspect-only .tile-art {
+  filter: brightness(0.9);
+}
+.market .inspect-only:is(:hover, :focus-visible) .tile-art {
+  filter: none;
+}
+.depot-empty {
+  align-self: center;
+  font-size: 13px;
+  color: #756b5b;
+}
+.market .depot-goods {
+  --cargo-face: clamp(28px, 6.2cqi, 40px);
+  grid-row: 3;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px 6px;
+  flex-wrap: wrap;
+  margin: 0;
+  min-height: 32px;
+  padding: 5px 3px 2px;
+  border-block-start: 1px solid #dfd5c3;
+  color: #615542;
+  font-size: 12px;
+  text-align: start;
+}
+.market .cargo-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.market .depot-goods .good-tag {
+  width: auto;
+  grid-template-columns: var(--cargo-face) auto;
+  gap: 0 3px;
+  line-height: 1.1;
+}
+.market .depot-goods .good-face {
+  grid-area: 1 / 1 / span 2;
+  box-shadow: 0 1px 1px #42321e38;
+}
+.market .depot-goods .good-type,
+.market .depot-goods .good-tag b {
+  grid-column: 2;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.market .load-cargo {
+  padding-inline: 5px;
+  border: 0;
+  border-inline-start: 2px solid #70916e;
+  border-radius: 3px;
+  background: #edf3e8;
+  color: #39563d;
+  font-weight: 600;
+}
+.market .load-cargo:is(:hover, :focus-visible) {
+  background: #e1ebdb;
+}
+@container (max-width: 520px) {
+  .market .cargo-label .icon {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .market .depot-goods {
+    min-height: 44px;
+  }
+}
+.market .black-market {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 11px clamp(9px, 1.3vw, 18px);
+  color: #584d3a;
+  border-top: 1px solid #c9bba1;
+  background: #f4efe2;
+}
+.market .black-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.market .black-label small {
+  margin-inline-start: 5px;
+  color: #6e624d;
+  font-size: 13px;
+}
+.market .black-market .depot-tiles {
+  --columns: 4;
+  --black-art: 90px;
+  --black-min: 58px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max(var(--black-min), calc((100% + var(--tile-gap)) / var(--columns) - var(--tile-gap)));
+  width: 100%;
+  justify-content: start;
+  align-items: start;
+  gap: 5px var(--tile-gap);
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: inline proximity;
+  padding: 3px;
+}
+.market[data-players='3'] .black-market .depot-tiles {
+  --columns: 6;
+}
+.market[data-players='4'] .black-market .depot-tiles {
+  --columns: 8;
+}
+.market .black-market .depot-empty {
+  grid-column: 1 / -1;
+}
+.market .black-market .market-tile {
+  width: 100%;
+  max-width: var(--black-art);
+  justify-self: center;
+  scroll-snap-align: start;
+}
+.market .black-market .market-tile small {
+  font-size: 13px;
+}
+@media (min-width: 961px) {
+  .market .black-market .depot-tiles {
+    --black-min: 44px;
+  }
+}
+@container (max-width: 440px) {
+  .market .depot {
+    gap: 4px;
+    padding: 7px 5px 5px;
+  }
+  .market .depot-id {
+    gap: 3px;
+  }
+  .market .depot-status {
+    margin-inline-start: 0;
+  }
+  .market .depot-tiles {
+    --tile-gap: 4px;
+  }
+  .market .depot-goods {
+    padding-inline: 2px;
+    gap: 3px;
+  }
+}

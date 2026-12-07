@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#6d2837" />
+    <title>勃艮第城堡 · 公爵棋桌</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23702c3e' d='M3 2h34v23L20 38 3 25z'/%3E%3Cpath fill='%23f4db9b' d='M10 10h4v4h4v-4h4v4h4v-4h4v9h-3v9h-5v-6h-4v6h-5v-9h-3z'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="estate.css" />
+    <link rel="stylesheet" href="dice.css" />
+    <link rel="stylesheet" href="market.css" />
+    <link rel="stylesheet" href="piece-motion.css" />
+    <link rel="stylesheet" href="resource-motion.css" />
+    <link rel="stylesheet" href="action-panel.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="top-inner">
+        <a class="brand" href="./" aria-label="勃艮第城堡棋桌"
+          ><span id="brand-mark"></span
+          ><span>勃艮第城堡<small>THE CASTLES OF BURGUNDY</small></span></a
+        >
+        <nav aria-label="棋桌导航">
+          <button data-cmd="table" class="nav-current" aria-current="page">对局棋桌</button
+          ><button data-cmd="history">行动记录</button
+          ><button data-cmd="rules">规则手册</button>
+        </nav>
+        <button class="new-game" data-cmd="new">
+          <span aria-hidden="true">＋</span> 新对局
+        </button>
+      </div>
+    </header>
+    <main id="app" aria-busy="true">
+      <div class="loading">正在摆设棋桌…</div>
+    </main>
+    <div id="tile-tooltip" role="tooltip" hidden>
+      <strong></strong><small>建造效果</small>
+      <p></p>
+    </div>
+    <dialog id="dialog" aria-labelledby="dialog-title">
+      <div id="dialog-content"></div>
+    </dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>
