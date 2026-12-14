@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process'
+import { engineSnapshot, openingFor, scoreboardPosition, seatsFor } from './duel-utils.mjs'
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -10,10 +10,15 @@ const { values } = parseArgs({ options: {
   port: { type: 'string', default: '5174' },
   games: { type: 'string' },
   match: { type: 'string' },
+  maps: { type: 'string' },
+  simulations: { type: 'string' },
   'first-seed': { type: 'string' },
   resume: { type: 'string' },
   'view-only': { type: 'boolean', default: false },
+  'live-dir': { type: 'string' },
 } })
+const liveDir = values['live-dir'] && resolve(values['live-dir'])
+if (liveDir && (values.resume || values['view-only'])) throw Error('--live-dir 使用独立的实时目录。')
 const viewOnly = values['view-only']
 if (viewOnly && !values.resume) throw Error('只读记分牌需要指定 --resume 进度文件。')
 const checkpoint = values.resume
@@ -31,32 +36,54 @@ async function readCheckpoint() {
 }
 const saved = await readCheckpoint()
 // Older checkpoints record the original 1-second / 96-simulation match starting at seed 1.
-const savedMatch = saved?.match ?? 'mcts-budgets'
+const normalizeMatch = name => name.replace(/^v4-/, 'v0.4-')
+const savedMatch = normalizeMatch(saved?.match ?? 'mcts-budgets')
 const savedFirstSeed = saved?.firstSeed ?? 1
-const match = values.match ?? savedMatch
+const match = normalizeMatch(values.match ?? (saved ? savedMatch : 'v0.4-vs-v3'))
+const mapMode = values.maps ?? (saved ? saved.mapMode ?? 'standard' : match.startsWith('v0.') ? 'random' : 'standard')
+if (!['random', 'standard'].includes(mapMode)) throw Error('--maps 可选 random 或 standard。')
+if (saved && mapMode !== (saved.mapMode ?? 'standard')) throw Error('地图模式与进度文件不一致。')
+const simulations = values.simulations === undefined ? saved?.simulations : Number(values.simulations)
+if (simulations !== undefined && (!Number.isInteger(simulations) || simulations < 1 || simulations > 2147483647))
+  throw Error('每步模拟次数必须是正整数。')
+if (saved && simulations !== saved.simulations) throw Error('每步模拟次数与进度文件不一致。')
 const firstSeed = values['first-seed'] === undefined ? savedFirstSeed : Number(values['first-seed'])
 if (saved && (match !== savedMatch || firstSeed !== savedFirstSeed))
   throw Error('对赛类型或首个种子与进度文件不一致。')
+const duel = (version) => ({
+  label: `${version.startsWith('v0.') ? version : version.toUpperCase()} · ${simulations ? simulations + ' 次' : '1 秒'}`,
+  level: 2,
+  args: ['--duel-search', version, ...(simulations ? ['--fixed-simulations', String(simulations)] : [])],
+})
 const matches = {
+  'v2-vs-v1': [duel('v2'), duel('v1')],
+  'v3-vs-v1': [duel('v3'), duel('v1')],
+  'v3-vs-v2': [duel('v3'), duel('v2')],
+  'v0.4-vs-v1': [duel('v0.4'), duel('v1')],
+  'v0.4-vs-v2': [duel('v0.4'), duel('v2')],
+  'v0.4-vs-v3': [duel('v0.4'), duel('v3')],
+  'v0.5-vs-v0.4': [duel('v0.5'), duel('v0.4')],
   'mcts-budgets': [
-    { label: '1 秒 MCTS', level: 2, args: [] },
-    { label: '96 次 MCTS', level: 2, args: ['--mcts-simulations', '96'] },
+    { label: '1 秒 MCTS', level: 2, args: ['--duel-search', 'v1'] },
+    { label: '96 次 MCTS', level: 2, args: ['--duel-search', 'v1', '--mcts-simulations', '96'] },
   ],
   'value-vs-mcts': [
     { label: '快速价值模型 L3', level: 3, args: [] },
-    { label: '1 秒 MCTS L2', level: 2, args: [] },
+    { label: '1 秒 MCTS L2', level: 2, args: ['--duel-search', 'v1'] },
   ],
 }
 if (!Object.hasOwn(matches, match)) throw Error('对赛类型无效。')
+if (simulations && (liveDir || !/^v[\d.]+-vs-v[\d.]+$/.test(match)))
+  throw Error('--simulations 仅用于本地双人搜索版本对测。')
 const engines = matches[match]
 const port = Number(values.port)
-const totalGames = values.games === undefined ? (saved?.totalGames ?? 20) : Number(values.games)
+const totalGames = values.games === undefined ? (saved?.totalGames ?? (mapMode === 'random' ? 36 : 20)) : Number(values.games)
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('端口无效。')
 if (!Number.isSafeInteger(totalGames) || totalGames < 2 || totalGames % 2 !== 0)
   throw Error('换座赛的总局数须为正偶数。')
 if (!Number.isSafeInteger(firstSeed) || firstSeed < 0 || firstSeed + totalGames / 2 - 1 > 0xffffffff)
   throw Error('比赛种子须在 0 到 4294967295 之间。')
-const binary = viewOnly ? resolve(root, 'build', 'burgundy') : build()
+const binary = liveDir ? null : viewOnly ? resolve(root, 'build', 'burgundy') : build()
 const web = resolve(root, 'web')
 const board = {
   status: 'waiting',
@@ -67,56 +94,34 @@ const board = {
   current: null,
 }
 
-function snapshot(seed, history, move = false, engine = 0) {
-  const args = move ? engines[engine].args : []
-  const input = [2, seed, move ? 2 : 0, engines[engine].level, history.length, ...history, 0]
-  return new Promise((accept, reject) => {
-    const child = execFile(
-      binary, args, { timeout: 20000, maxBuffer: 8 * 1024 * 1024 },
-      (err, stdout) => {
-        try {
-          if (err && !stdout) throw err
-          const state = JSON.parse(stdout)
-          if (state.error || err) throw Error(state.error || err.message)
-          accept(state)
-        } catch (error) {
-          reject(error)
-        }
-      },
-    )
-    child.stdin.on('error', reject)
-    child.stdin.end(input.join(' ') + '\n')
-  })
+let lastProgress, progressAt = Date.now()
+async function liveBoard() {
+  const manifest = JSON.parse(await readFile(resolve(liveDir, 'match.json'), 'utf8'))
+  const files = (await readdir(liveDir)).filter(name => /^game-\d+\.json$/.test(name))
+  const games = await Promise.all(files.map(async name => JSON.parse(await readFile(resolve(liveDir, name), 'utf8'))))
+  // The per-game files double as checkpoints. The public board only needs the position.
+  for (const game of games) {
+    delete game.history
+    delete game.times
+  }
+  games.sort((a, b) => a.game - b.game)
+  const completed = games.filter(game => game.finished)
+  const playing = games.filter(game => !game.finished)
+  const wins = [0, 0]
+  for (const game of completed) ++wins[game.winner]
+  const progress = games.reduce((n, game) => n + game.steps, 0) + completed.length
+  if (lastProgress !== progress) { lastProgress = progress; progressAt = Date.now() }
+  // A mirror can briefly receive the final manifest before its last game file.
+  let status = manifest.status === 'finished' && completed.length !== manifest.totalGames ? 'running' : manifest.status
+  if (status === 'running' && Date.now() - progressAt > 30000) status = 'delayed'
+  return { ...manifest, status, wins, playing, completed, current: playing[0] ?? completed.at(-1) ?? null }
 }
 
-const seatsFor = game => game % 2 === 1 ? [0, 1] : [1, 0]
+function snapshot(seed, history, opening = {}, move = false, engine = 0) {
+  return engineSnapshot(binary, seed, history, opening, engines[engine], move, simulations ? 35000 : 20000)
+}
+
 const seedFor = game => firstSeed + Math.floor((game - 1) / 2)
-
-function scoreboardPosition(state, game, seed, seats) {
-  const last = state.log.at(-1)
-  const scores = seats.map(seat => state.players[seat].score)
-  const roundScores = Array(25).fill(null)
-  const running = [0, 0]
-  let lastRound = 0
-  for (const [seat, phase, round, gain] of state.log) {
-    // The log names the round before the move, including the move that
-    // advances the calendar. This also rebuilds the series after a restart.
-    lastRound = (phase - 1) * 5 + round - 1
-    running[seats.indexOf(seat)] += gain
-    roundScores[lastRound] = [...running]
-  }
-  // Final scoring pays both players at once; the log records the actor's gain.
-  roundScores[lastRound] = scores
-  return {
-    game, seed, seats, scores, roundScores,
-    phase: state.phase,
-    round: state.round,
-    active: seats.indexOf(state.active),
-    steps: state.log.length,
-    lastMove: last ? board.players[seats.indexOf(last[0])] + ' · ' + last[4] : '',
-    finished: state.finished,
-  }
-}
 
 const isScore = value => Number.isSafeInteger(value) && value >= 0
 const isPair = pair => Array.isArray(pair) && pair.length === 2 && pair.every(isScore)
@@ -161,17 +166,19 @@ function restoreCheckpoint() {
 
 async function saveCheckpoint(completed, current) {
   const temporary = checkpoint + '.' + process.pid + '.tmp'
-  await writeFile(temporary, JSON.stringify({ match, firstSeed, totalGames, completed, current }), 'utf8')
+  await writeFile(temporary, JSON.stringify({ match, mapMode, simulations, firstSeed, totalGames, completed, current }), 'utf8')
   await rename(temporary, checkpoint)
 }
 
 async function runMatch() {
   let resumed = restoreCheckpoint()
+  const boards = mapMode === 'random' && (!viewOnly || resumed) ? (await snapshot(firstSeed, [])).boards : null
   if (viewOnly) {
     if (resumed) {
       const { game, seed, history } = resumed
-      const state = await snapshot(seed, history)
-      board.current = scoreboardPosition(state, game, seed, seatsFor(game))
+      const opening = openingFor(seed, boards, firstSeed)
+      const state = await snapshot(seed, history, opening)
+      board.current = { ...scoreboardPosition(state, game, seed, seatsFor(game), board.players), ...opening }
     }
     board.status = 'stopped'
     return
@@ -179,16 +186,17 @@ async function runMatch() {
   board.status = 'running'
   for (let game = board.completed.length + 1; game <= board.totalGames; game++) {
     const seed = seedFor(game), seats = seatsFor(game)
+    const opening = openingFor(seed, boards, firstSeed)
     const history = resumed?.history ?? []
     resumed = null
-    let state = await snapshot(seed, history)
+    let state = await snapshot(seed, history, opening)
     for (;;) {
-      const position = scoreboardPosition(state, game, seed, seats)
+      const position = { ...scoreboardPosition(state, game, seed, seats, board.players), ...opening }
       const { roundScores } = position
       if (state.finished) {
         const { scores, active, steps, lastMove } = position
         const winner = seats.indexOf(state.ranking[0])
-        const completed = [...board.completed, { game, seed, scores, winner, roundScores, active, steps, lastMove }]
+        const completed = [...board.completed, { game, seed, ...opening, scores, winner, roundScores, active, steps, lastMove }]
         // Commit result and clear the active history in the same rename. A
         // restart sees either the previous move or this win, never both.
         await saveCheckpoint(completed, null)
@@ -198,9 +206,9 @@ async function runMatch() {
         console.log(`第 ${game} 局 ${scores.join(' : ')}，大局 ${board.wins.join(' : ')}`)
         break
       }
-      await saveCheckpoint(board.completed, { game, seed, seats, history, roundScores })
+      await saveCheckpoint(board.completed, { game, seed, ...opening, seats, history, roundScores })
       board.current = position
-      state = await snapshot(seed, history, true, seats.indexOf(state.active))
+      state = await snapshot(seed, history, opening, true, seats.indexOf(state.active))
       if (state.choice < 0 || state.log.length !== history.length + 1)
         throw Error('引擎未返回有效的行动。')
       history.push(state.choice)
@@ -223,8 +231,9 @@ const server = createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname)
     if (path === '/api/scoreboard') {
+      const data = liveDir ? await liveBoard() : board
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-      return res.end(req.method === 'HEAD' ? undefined : JSON.stringify(board))
+      return res.end(req.method === 'HEAD' ? undefined : JSON.stringify(data))
     }
     const file = resolve(web, '.' + (path === '/' ? '/monitor.html' : path))
     const type = types[extname(file)]
@@ -242,6 +251,7 @@ server.on('error', error => {
 })
 server.listen(port, '127.0.0.1', () => {
   console.log('双人换座对测记分牌  http://127.0.0.1:' + port)
+  if (liveDir) { console.log('实时比分目录  ' + liveDir); return }
   console.log('对赛进度文件  ' + checkpoint)
   runMatch().catch(error => {
     board.status = 'error'

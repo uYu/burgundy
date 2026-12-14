@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
             const int role = state.active == candidateSeat ? 0 : 1;
             const auto legal = legalActions(state);
             const auto start = std::chrono::steady_clock::now();
-            const int choice = choose_action(state, role == 0 ? 3 : 2, budget);
+            const int choice = choose_action(state, role == 0 ? 3 : 2, budget, DuelSearch::V1);
             const double ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - start).count();
             if (choice < 0 || choice >= static_cast<int>(legal.size()))

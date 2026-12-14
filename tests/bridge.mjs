@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { build } from '../scripts/build.mjs'
+import { openingFor, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
 import { decisionHints, depotTileActions } from '../web/decision.js'
 import { art } from '../web/view.js'
 import { existsSync } from 'node:fs'
@@ -35,6 +36,67 @@ function twoPlayerSnapshot(seed, history = []) {
   assert.equal(status, 0)
   return data
 }
+test('Duel versions accept a shared simulation cap and reject unknown versions', () => {
+  const input = '2 135 1 2 0 0\n'
+  const search = (...args) => {
+    const { status, stdout } = spawnSync(bin, ['--fixed-simulations', '1024', ...args], { input, encoding: 'utf8' })
+    return { status, data: JSON.parse(stdout) }
+  }
+  const defaultChoice = search().data.choice
+  for (const version of ['v1', 'v2', 'v3', 'v0.4', 'v0.5']) {
+    const { status, data } = search('--duel-search', version)
+    assert.equal(status, 0)
+    assert.ok(data.actions[data.choice])
+    if (version === 'v0.4') assert.equal(data.choice, defaultChoice)
+  }
+  assert.equal(search('--duel-search', 'v4').data.choice, defaultChoice)
+  assert.equal(search('--budget-ms', '1000').status, 1)
+  assert.equal(search('--duel-search', 'invalid').status, 1)
+  assert.equal(search('--duel-search').status, 1)
+})
+test('v0.4 accepts separate time budgets and rejects malformed limits', () => {
+  function run(...args) {
+    return spawnSync(bin, ['--duel-search', 'v0.4', '--budget-ms', ...args], {
+      input: '2 135 1 2 0 0\n', encoding: 'utf8',
+    })
+  }
+  for (const ms of ['0', '-1', '5ms', '30001']) assert.equal(run(ms).status, 1)
+  assert.equal(run('5', '--budget-ms', '6').status, 1)
+  assert.equal(run('5', '--fixed-simulations', '1024').status, 1)
+  for (const ms of [1000, 2000]) {
+    const start = performance.now()
+    const result = run(String(ms))
+    const elapsed = performance.now() - start
+    assert.equal(result.status, 0)
+    const { actions, choice } = JSON.parse(result.stdout)
+    assert.ok(actions[choice])
+    assert.ok(elapsed >= ms - 20 && elapsed < ms + 750, `Expected ${ms} ms, got ${elapsed} ms`)
+  }
+})
+test('The 50-game series balances maps, swaps seats and keeps scores in budget order', () => {
+  const { boards } = twoPlayerSnapshot(1)
+  const first = 140001
+  const openings = Array.from({ length: 25 }, (_, i) => openingFor(first + i, boards, first))
+  for (const { map, castle } of openings) assert.equal(boards[map - 1][castle][3], 0)
+  assert.equal(new Set(openings.map(({ map, castle }) => map + '/' + castle)).size, 25)
+  for (const offset of [0, 9, 18]) {
+    const block = openings.slice(offset, offset + 9)
+    assert.equal(new Set(block.map(o => o.map)).size, block.length)
+  }
+  const state = {
+    log: [[0, 1, 1, 2, 'A'], [1, 1, 1, 4, 'B'], [0, 1, 2, 6, 'C']],
+    active: 1, players: [{ score: 8 }, { score: 4 }], finished: false, phase: 1, round: 2,
+  }
+  const labels = ['2s', '1s']
+  const game1 = scoreboardPosition(state, 1, first, seatsFor(1), labels)
+  const game2 = scoreboardPosition(state, 2, first, seatsFor(2), labels)
+  assert.deepEqual(game1.scores, [8, 4])
+  assert.deepEqual(game2.scores, [4, 8])
+  assert.equal(game1.active, 1)
+  assert.equal(game2.active, 0)
+  assert.deepEqual(game2.roundScores.slice(0, 2), [[4, 2], [4, 8]])
+  assert.equal(game2.lastMove, '1s · C')
+})
 test('Two-player AI hints preserve the position and their chosen actions can be replayed', () => {
   const state = twoPlayerSnapshot(135)
   const { choice: initialChoice, ...original } = state
@@ -69,6 +131,19 @@ test('Each seat can choose a different estate and starting castle', () => {
     assert.equal(p.map, maps[seat])
     assert.equal(p.estate[castles[seat]].color, 0)
   }
+})
+test('Opening search depends only on the map and replays with explicit sites', () => {
+  const start = (p) => p.estate.findIndex(Boolean)
+  const pair = call(0, [], [1, 6, 6, -2, -2], 2, 2, 57).data
+  const site = start(pair.players[0])
+  assert.equal(pair.boards[5][site][3], 0)
+  assert.equal(start(pair.players[1]), site)
+  const position = call(0, [], [1, 1, 6, -1, -2], 2, 2, 971).data
+  assert.equal(start(position.players[0]), 18)
+  assert.equal(start(position.players[1]), site)
+  assert.deepEqual(call(0, [], [1, 1, 6, -1, site], 2, 2, 971).data, position)
+  assert.equal(call(0, [], [1, 1, 6, -1, -3], 2, 2).status, 1)
+  assert.equal(call(0, [], [1, 1, 6, 5, -1, -2, -1], 2, 3).status, 1)
 })
 test('All 49 tile faces resolve to local artwork', () => {
   const tiles = [{ color: 0 }, { color: 1 }, { color: 2 }]

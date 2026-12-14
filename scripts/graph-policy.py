@@ -13,7 +13,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from entity_policy import DEFAULT_ENTITY_WIDTH, DEFAULT_ENTITY_LAYERS, EntityPolicy, entity_sample, entity_batch
-from tile_effects import ACTION_SCALES, PLAN_SCALES, annotate_game, printed_traits
+from tile_effects import ACTION_SCALES, PLAN_SCALES, MOBILITY_SCALES, annotate_game, printed_traits
 
 
 def tile_traits():
@@ -64,7 +64,7 @@ def pack(row, effects=False, entities=False):
             first.append(i)
         if row['visits']:
             visits[indices[key]] += row['visits'][i]
-    return (maps, cells, np.asarray(stats, np.float32), np.asarray(actions, np.int64),
+    return (maps, cells, np.asarray(stats, np.float32), np.asarray(actions, np.int16),
             visits, *((entity_sample(row,first),) if entities else ()), first)
 
 
@@ -106,12 +106,16 @@ class EstateLayer(nn.Module):
 
 class Policy(nn.Module):
     def __init__(self, boards, global_size, graph, effects=False, plans=False, entities=False,
-                 entity_width=DEFAULT_ENTITY_WIDTH, entity_layers=DEFAULT_ENTITY_LAYERS):
+                 entity_width=DEFAULT_ENTITY_WIDTH, entity_layers=DEFAULT_ENTITY_LAYERS, mobility=False):
         super().__init__()
         self.effects = effects
         self.plans = plans
         self.entities = entities
+        self.mobility = mobility
         scales = ACTION_SCALES + (PLAN_SCALES if plans else ())
+        if mobility:
+            scales += MOBILITY_SCALES
+            self.forecast = nn.Linear(entity_width,16)  # win, three horizons, six count/score pairs
         width = 128
         m = torch.tensor(boards)
         xy = m[:,:,:2]
@@ -141,7 +145,7 @@ class Policy(nn.Module):
         if entities:
             self.entity = EntityPolicy(entity_width, entity_layers)
 
-    def forward(self,maps,cells,stats,a,mask,entity_data=None,return_aux=False):
+    def encode_state(self,maps,cells,stats):
         faces = self.tile.weight + self.function(self.traits)
         adj, group = self.adj[maps], self.group[maps]
         occupied = (cells!=0).float().unsqueeze(-1)
@@ -152,6 +156,10 @@ class Policy(nn.Module):
         for layer in self.layers:
             h=layer(h,adj,group)
         ctx=self.context(torch.cat([h.mean(-2).flatten(1),self.global_repr(stats)],-1))
+        return faces,h,ctx
+
+    def forward(self,maps,cells,stats,a,mask,entity_data=None,return_aux=False):
+        faces,h,ctx=self.encode_state(maps,cells,stats)
         kind,cell,tile,die,cost,depot,good,cargo,discard,other=a[:,:,:10].unbind(-1)
         dest=h[torch.arange(len(a),device=a.device)[:,None],0,cell.clamp_min(0)]*(cell>=0).unsqueeze(-1)
         attr=torch.cat([F.one_hot(kind,8),F.one_hot(die,7),cost.unsqueeze(-1)/4,
@@ -163,40 +171,93 @@ class Policy(nn.Module):
         logits=self.ranker(torch.cat([F.gelu(self.action(attr)),ctx[:,None].expand(-1,a.size(1),-1)],-1)).squeeze(-1)
         aux = None
         if self.entities:
-            extra,aux = self.entity(h,ctx,faces,a,mask,entity_data)
+            extra,aux,global_token = self.entity(h,ctx,faces,a,mask,entity_data,return_context=True)
             logits = logits+extra
         outputs = (logits.masked_fill(~mask,-1e8), self.value(ctx).squeeze(-1))
+        if self.mobility and return_aux:
+            return *outputs,aux,self.forecast(global_token)
         return (*outputs,aux) if return_aux else outputs
 
 
-def read_games(files, engine, effects, plans=False, entities=False):
+def forecast_targets(game, result):
+    # Snapshots are relative to the acting seat. Capture the next round's
+    # first decision for that player, and both scores at each round boundary.
+    starts, opportunity = {26:result['scores']}, {}
+    def number(row):
+        phase, turn = row['global'][:2]
+        return (phase-1)*5 + turn
+    for row in game:
+        n, seat = number(row), row['seat']
+        if n not in starts:
+            starts[n] = [row['p'][seat ^ i][2][1] for i in (0,1)]
+        if (n,seat) not in opportunity:
+            # Recover the pre-action table from the first legal action.
+            features = np.asarray(row['effects'][0][-160:])
+            before = (features[:80]-features[80:])[:72].reshape(6,12)
+            opportunity[n,seat] = np.stack((before[:,3:6].sum(1)/12, before[:,9]/25),-1).ravel()
+    for row in game:
+        n, seat = number(row), row['seat']
+        targets = np.full(17, np.nan, np.float32)
+        score = row['p'][0][2][1]
+        targets[0] = (result['scores'][seat]-result['scores'][1-seat])/30
+        targets[1] = result['winner']==seat
+        for i,horizon in enumerate((1,3,5)):
+            if n+horizon in starts:
+                targets[2+i] = (starts[n+horizon][seat]-score)/30
+        if (n+1,seat) in opportunity:
+            targets[5:] = opportunity[n+1,seat]
+        yield targets
+
+
+def read_games(files, engine, effects, plans=False, entities=False, mobility=False):
     rows=[]
     for path in files:
         with gzip.open(path,'rt') as f:
             game=[json.loads(line) for line in f]
-        scores=game.pop()['scores']
+        result=game.pop()
+        scores=result['scores']
         if effects:
-            annotate_game(engine, game, plans, entities)
-        for r in game:
+            annotate_game(engine, game, plans, entities, mobility)
+        labels=forecast_targets(game,result) if mobility else [None]*len(game)
+        for r,label in zip(game,labels,strict=True):
             obs=pack(r, effects, entities)
             if len(obs[3])>1 and sum(obs[4]):
                 seat=r['seat']
-                rows.append((obs,(scores[seat]-scores[1-seat])/30))
+                rows.append((obs,label if mobility else (scores[seat]-scores[1-seat])/30))
     return rows
 
 
 def epoch(net,rows,device,order,optimizer=None,transition_weight=.5):
     net.train(optimizer is not None)
-    totals=np.zeros(4 if net.entities else 3)
+    totals=np.zeros(10 if net.mobility else 4 if net.entities else 3)
     for i in range(0,len(order),64):
         ids=order[i:i+64]
         maps,cells,stats,a,mask,target,margin,*extra=batch([rows[j] for j in ids],device)
-        logits,val,aux=net(maps,cells,stats,a,mask,*extra,return_aux=True)
+        logits,val,aux,*forecast=net(maps,cells,stats,a,mask,*extra,return_aux=True)
         dist=target/target.sum(-1,keepdim=True)
         loss=-(dist*logits.log_softmax(-1)).sum(-1).mean()
+        auxiliary=0
+        if net.mobility:
+            labels=margin[:,1:]
+            margin=margin[:,0]
+            pred=forecast[0]
+            win=F.binary_cross_entropy_with_logits(pred[:,0],labels[:,0])
+            valid=torch.isfinite(labels)
+            errors=F.smooth_l1_loss(pred,labels.nan_to_num(),reduction='none')*valid
+            def mean_loss(part):
+                return errors[:,part].sum()/valid[:,part].sum().clamp_min(1)
+            gains=[mean_loss(j) for j in (1,2,3)]
+            mobility_loss=mean_loss(slice(4,None))
+            # The archive contains teacher visits, not counterfactual returns.
+            # Rank clearly separated, visited alternatives below the teacher's best.
+            best,leader=target.max(-1,keepdim=True)
+            weaker=(target>0) & (2*target<=best)
+            rank=(F.softplus(logits-logits.gather(1,leader))*weaker).sum()/weaker.sum().clamp_min(1)
+            auxiliary=.1*win+.3*sum(gains)/3+.5*mobility_loss+.1*rank
+            totals[4:]+=torch.stack([win,*gains,mobility_loss,rank]).detach().cpu().numpy()*len(ids)
         if optimizer:
             optimizer.zero_grad()
-            objective = loss+.15*F.smooth_l1_loss(val,margin)
+            objective = loss+.15*F.smooth_l1_loss(val,margin)+auxiliary
             if aux is not None: objective = objective + transition_weight*aux
             objective.backward()
             nn.utils.clip_grad_norm_(net.parameters(),2)
@@ -246,8 +307,8 @@ def load_net(path):
     d=torch.load(path,map_location='cpu',weights_only=True)
     features=d['report'].get('features','legacy')
     net=Policy(d['boards'],d['size'],d['report']['model']=='gnn',
-               features!='legacy', features in ('plans','entities'), features=='entities',
-               d['report'].get('entity_width',48), d['report'].get('entity_layers',1))
+               features!='legacy', features in ('plans','entities','mobility'), features in ('entities','mobility'),
+               d['report'].get('entity_width',48), d['report'].get('entity_layers',1), features=='mobility')
     net.load_state_dict(d['weights'])
     return net.eval()
 
@@ -258,6 +319,7 @@ def play(net,engine,seed,seat,opponent=None,round_scores=False):
     effect_seats = (int(net.effects) << seat) | (int(bool(opponent and opponent.effects)) << (1-seat))
     effect_seats |= (int(net.plans) << (seat+2)) | (int(bool(opponent and opponent.plans)) << (3-seat))
     effect_seats |= (int(net.entities) << (seat+4)) | (int(bool(opponent and opponent.entities)) << (5-seat))
+    effect_seats |= (int(net.mobility) << (seat+9)) | (int(bool(opponent and opponent.mobility)) << (10-seat))
     if round_scores: effect_seats |= 64
     if effect_seats:
         cmd.append(str(effect_seats))

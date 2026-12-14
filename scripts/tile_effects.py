@@ -65,7 +65,10 @@ PLAN_SCALES = (5, 50, 20, 5, 10, 10, 3, 8, 3, 4, 6, 12, 4, 8, 4, 4,
                36, 36, 8, 6, 6, 12, 20, 12, 3, 4, 8, 20, 6, 1, 20, 4, 4) + (1,)*49
 
 
-def annotate_game(engine, rows, plans=False, entities=False):
+MOBILITY_SCALES = ((4,4,4,12,6,12,16,6,6,25,250,25)*6 + (24,3,12,6,6,36,16,12))*2
+
+
+def annotate_game(engine, rows, plans=False, entities=False, mobility=False):
     lines = []
     for row in rows:
         estate, reserve, public, goods, sold, bonuses = row['p'][0]
@@ -77,6 +80,8 @@ def annotate_game(engine, rows, plans=False, entities=False):
             fields.extend(cargo)
         lines.append(' '.join(map(str, fields)))
     mode = 'annotate-entities' if entities else ('annotate-plans' if plans else 'annotate')
+    if mobility:
+        mode = 'annotate-mobility'
     result = subprocess.run([engine, mode], input='\n'.join(lines)+'\n',
                             capture_output=True, text=True, check=True)
     for row, line in zip(rows, result.stdout.splitlines(), strict=True):

@@ -99,10 +99,37 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
 int main(int argc, char** argv) {
     try {
         MctsBudget budget;
-        if (argc != 1) {
-            if (argc != 3 || std::string_view(argv[1]) != "--mcts-simulations")
-                throw std::runtime_error("搜索参数无效。");
-            std::string_view limit(argv[2]);
+        DuelSearch version = defaultDuelSearch;
+        bool timeSpecified = false;
+        for (int i = 1; i < argc; i += 2) {
+            if (i + 1 == argc) throw std::runtime_error("缺少搜索参数值。");
+            const std::string_view option(argv[i]), limit(argv[i + 1]);
+            if (option == "--duel-search") {
+                if (limit == "v1") version = DuelSearch::V1;
+                else if (limit == "v2") version = DuelSearch::V2;
+                else if (limit == "v3") version = DuelSearch::V3;
+                else if (limit == "v0.4" || limit == "v4") version = DuelSearch::V0_4;
+                else if (limit == "v0.5") version = DuelSearch::V0_5;
+                else throw std::runtime_error("双人搜索版本无效。");
+                continue;
+            }
+            if (option == "--budget-ms") {
+                int ms = 0;
+                auto parsed = std::from_chars(limit.data(), limit.data() + limit.size(), ms);
+                if (timeSpecified || parsed.ec != std::errc{} || parsed.ptr != limit.data() + limit.size() ||
+                    ms < 1 || ms > 30000) throw std::runtime_error("每步时间预算无效或重复。");
+                budget.time = std::chrono::milliseconds(ms);
+                timeSpecified = true;
+                continue;
+            }
+            // Fixed-count comparisons allow a slow position to exceed the
+            // interactive one-second budget. Retain a safety timeout.
+            if (option == "--fixed-simulations") {
+                if (timeSpecified) throw std::runtime_error("不能同时指定等时与固定次数预算。");
+                budget.time = std::chrono::seconds(30);
+                timeSpecified = true;
+            }
+            else if (option != "--mcts-simulations") throw std::runtime_error("搜索参数无效。");
             auto parsed = std::from_chars(limit.data(), limit.data() + limit.size(), budget.maxSimulations);
             if (parsed.ec != std::errc{} || parsed.ptr != limit.data() + limit.size() || budget.maxSimulations < 1)
                 throw std::runtime_error("模拟次数必须为正整数。");
@@ -120,12 +147,22 @@ int main(int argc, char** argv) {
             for(int& id : maps)
                 if(!(std::cin >> id) || id<1 || id>9) throw std::runtime_error("公国编号无效。");
             for(int& cell : castles)
-                if(!(std::cin >> cell) || cell < -1 || cell >= 37) throw std::runtime_error("城堡位置无效。");
+                if(!(std::cin >> cell) || cell < (count == 2 ? -2 : -1) || cell >= 37)
+                    throw std::runtime_error("城堡位置无效。");
+            // Resolve automatic sites before creating the live game, once per map.
+            std::array<int, 10> sites;
+            sites.fill(-1);
+            for (int i = 0; i < count; ++i) {
+                if (castles[i] != -2) continue;
+                int& site = sites[maps[i]];
+                if (site == -1) site = searchStartingCastle(maps[i]);
+                castles[i] = site;
+            }
         }
         State s=newGame(count,seed,maps,castles);
         std::vector<Entry> log;
         for(int index : history) play(s,legalActions(s),index,log);
-        int choice=mode?choose_action(s,level,budget):-1;
+        int choice=mode?choose_action(s,level,budget,version):-1;
         if(mode==2 && choice>=0) play(s,legalActions(s),choice,log);
         snapshot(std::cout,s,log,choice);
     } catch (const std::exception& e) {

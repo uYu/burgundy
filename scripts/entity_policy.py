@@ -71,7 +71,7 @@ class EntityPolicy(nn.Module):
         self.attention = nn.Linear(width+len(TARGET_SCALES),1)
         self.utility = nn.Sequential(nn.Linear(width+len(TARGET_SCALES),width),nn.GELU(),nn.Linear(width,1))
 
-    def forward(self, h, ctx, faces, actions, mask, data):
+    def forward(self, h, ctx, faces, actions, mask, data, return_context=False):
         inventory, paths, targets = data
         seat = self.zone.weight[:2][None,:,None,:]
         board = (self.board(h)+seat).flatten(1,2)
@@ -105,4 +105,6 @@ class EntityPolicy(nn.Module):
             count = zeros.index_add(0,owner,torch.ones_like(loss))
             per_action = zeros.index_add(0,owner,loss)/count.clamp_min(1)
             aux = (per_action.view_as(mask).sum(-1)/mask.sum(-1)).mean()
+        if return_context:
+            return score.view_as(mask),aux,tokens[:,0]
         return score.view_as(mask),aux

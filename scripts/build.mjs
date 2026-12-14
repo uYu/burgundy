@@ -37,7 +37,7 @@ export function build(test = false) {
     'cpp/value_model.hpp',
     'cpp/value_weights.hpp',
     'scripts/build.mjs',
-    ...(test ? ['scripts/graph-effects.hpp', 'scripts/graph-plans.hpp', 'scripts/graph-branches.hpp'] : []),
+    ...(test ? ['scripts/graph-effects.hpp', 'scripts/graph-plans.hpp', 'scripts/graph-branches.hpp', 'scripts/graph-mobility.hpp'] : []),
   ]
   mkdirSync(join(root, 'build'), { recursive: true })
   const lastBuild = statSync(binary, { throwIfNoEntry: false })?.mtimeMs || 0

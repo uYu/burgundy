@@ -135,7 +135,7 @@ void generate(std::uint32_t seed, std::ofstream& file, std::ofstream& pairs,
                 const bool student = (studentSeats & (1 << state.active)) != 0;
                 const int teacher = longRun ? (draw < 45 ? 1 : 2) : (searchTeacher && draw >= 52 ? 2 : 1);
                 const int level = student ? 3 : exploratory && draw < 19 ? 0 : teacher;
-                index = choose_action(state, level, budget);
+                index = choose_action(state, level, budget, DuelSearch::V1);
                 if (level > 0 && !student && preferenceSampler() % 4 == 0)
                     collectPreferences(state, moves, index, pairs);
             }
