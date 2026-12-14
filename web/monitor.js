@@ -3,6 +3,7 @@ let previousResults = ''
 let latestSnapshot
 let chartKey = ''
 let scrollKey = ''
+let pickerKey = ''
 
 const svgNS = 'http://www.w3.org/2000/svg'
 function draw(tag, attributes, label) {
@@ -12,9 +13,12 @@ function draw(tag, attributes, label) {
   return el
 }
 
-function renderTrend(data) {
+function selectedGame(data) {
   const selected = Number(byId('trend-game').value)
-  const game = data.completed.find((entry) => entry.game === selected) || data.current
+  return data.playing?.find(entry => entry.game === selected) || data.completed.find(entry => entry.game === selected) || data.current
+}
+function renderTrend(data) {
+  const game = selectedGame(data)
   const round = !game ? 0 : game.finished || game.winner !== undefined ? 25 : (game.phase - 1) * 5 + game.round
   const scores = Array.from({length: 25}, (_, i) => i < round ? game?.roundScores?.[i] ?? null : null)
   if (game && round >= 1 && round <= 25) scores[round - 1] = game.scores
@@ -76,8 +80,18 @@ function renderTrend(data) {
 }
 
 byId('trend-game').addEventListener('change', () => {
-  if (latestSnapshot) renderTrend(latestSnapshot)
+  if (latestSnapshot) render(latestSnapshot)
 })
+
+function showGame(event) {
+  const button = event.target.closest('button[data-game]')
+  if (!button) return
+  byId('trend-game').value = button.dataset.game
+  render(latestSnapshot)
+  byId('game-title').scrollIntoView({block: 'start', behavior: 'smooth'})
+}
+byId('live-grid').addEventListener('click', showGame)
+byId('records').addEventListener('click', showGame)
 
 function setText(element, text) {
   const value = String(text)
@@ -91,23 +105,74 @@ function setStatus(state, message) {
 
 function render(data) {
   latestSnapshot = data
-  const { completed, current, players, wins } = data
-  const messages = { waiting: '等待开赛', running: '比赛进行中', stopped: '比赛已停止', finished: '整组已结束', error: '比赛中断' }
+  const { completed, players, wins } = data
+  const playing = data.playing || []
+  const messages = { waiting: '等待开赛', running: '比赛进行中', delayed: '比分更新延迟', stopped: '比赛已停止', finished: '整组已结束', error: '比赛中断' }
+  const choices = [...playing, ...completed]
+  const keyChoices = choices.map(g => String(g.game) + (g.finished || g.winner !== undefined ? 'f' : 'p')).join(',')
+  if (pickerKey !== keyChoices) {
+    pickerKey = keyChoices
+    const picker = byId('trend-game')
+    const previous = picker.value
+    picker.replaceChildren(new Option('自动跟随当前局', ''), ...choices.map(g => {
+      const finished = g.finished || g.winner !== undefined
+      const hasTrend = g.roundScores?.slice(0, 24).some(Boolean)
+      const label = finished ? (hasTrend ? '完赛' : '仅终局比分') : '直播'
+      return new Option(`第 ${g.game} 局 · ${label}`, String(g.game))
+    }))
+    if (choices.some(g => String(g.game) === previous)) picker.value = previous
+  }
+  const current = selectedGame(data)
   setStatus(data.status, data.error || messages[data.status])
   setText(byId('series-progress'), `已完赛 ${completed.length} / ${data.totalGames} 局`)
+  if (data.playing) {
+    byId('match-settings').hidden = false
+    const budgets = data.budgetMs === data.opponentBudgetMs ? `双方每步 ${data.budgetMs / 1000} 秒` :
+      `每步 ${data.budgetMs / 1000} 秒 / ${data.opponentBudgetMs / 1000} 秒`
+    const maps = data.mapMode === 'random' ? '随机地图 · ' : ''
+    setText(byId('match-settings'), `${maps}${data.totalGames / 2} 个开局 · 交换座位 · ${budgets}`)
+    byId('live-games').hidden = !playing.length
+    setText(byId('live-count'), `进行中的对局 · ${playing.length} 局`)
+    const grid = byId('live-grid')
+    if (byId('live-games').open) {
+      const buttons = new Map(Array.from(grid.children, el => [Number(el.dataset.game), el]))
+      for (const g of playing) {
+        const el = buttons.get(g.game) ?? document.createElement('button')
+        el.dataset.game = g.game
+        if (!el.children.length) {
+          el.append(document.createElement('span'), document.createElement('strong'), document.createElement('small'))
+        }
+        el.setAttribute('aria-pressed', String(g.game === current?.game))
+        setText(el.children[0], `第 ${g.game} 局`)
+        setText(el.children[1], g.scores.join(' ∶ '))
+        setText(el.children[2], `${(g.phase - 1) * 5 + g.round}/25 轮`)
+        if (!el.parentNode) grid.append(el)
+        buttons.delete(g.game)
+      }
+      for (const el of buttons.values()) el.remove()
+    }
+    byId('mean-scores').hidden = !completed.length
+    if (completed.length) {
+      const means = [0,1].map(i => completed.reduce((sum,g) => sum+g.scores[i],0)/completed.length)
+      setText(byId('mean-scores'), `已完赛场均比分　${means.map(v => v.toFixed(1)).join(' ∶ ')}`)
+    }
+  }
   for (const [i, side] of ['a', 'b'].entries()) {
     for (const name of document.querySelectorAll('.engine-' + side)) setText(name, players[i])
     setText(byId('wins-' + side), wins[i])
     setText(byId('score-' + side), current ? current.scores[i] : '–')
     let seat = ''
     if (current) {
-      seat = `座位 ${current.seats[i] + 1}`
-      if (data.status === 'running' && !current.finished && current.active === i) seat += ' · 行动中'
+      const firstSeat = (current.game - 1) % 2
+      seat = `座位 ${(current.seats || [firstSeat,1-firstSeat])[i] + 1}`
+      if (data.status === 'running' && !current.finished && current.winner === undefined && current.active === i) seat += ' · 行动中'
     }
     setText(byId('seat-' + side), seat)
   }
   setText(byId('game-title'), current ? `第 ${current.game} 局得分` : '本局得分')
-  setText(byId('round'), !current ? '等待开局' : current.finished ? '已结算' : `阶段 ${current.phase} · 第 ${current.round} 轮`)
+  const roundText = !current ? '等待开局' : current.finished || current.winner !== undefined ? '已结算' : `阶段 ${current.phase} · 第 ${current.round} 轮`
+  const opening = current?.map ? `${current.map} 号图 · 第 ${current.castle + 1} 格 · ` : ''
+  setText(byId('round'), opening + (current && data.playing ? `种子 ${current.seed} · ${roundText}` : roundText))
   byId('latest').hidden = !current?.lastMove
   if (current?.lastMove) {
     setText(byId('steps'), `第 ${current.steps} 步`)
@@ -121,20 +186,17 @@ function render(data) {
     byId('empty-results').hidden = !table.hidden
     const rows = completed.map((game) => {
       const row = document.createElement('tr')
-      for (const value of [`第 ${game.game} 局`, ...game.scores, players[game.winner]]) {
+      const select = document.createElement('button')
+      select.dataset.game = game.game
+      select.textContent = `第 ${game.game} 局`
+      select.title = '查看该局得分走势'
+      row.insertCell().append(select)
+      for (const value of [...game.scores, players[game.winner]]) {
         row.insertCell().textContent = value
       }
       return row
     })
     table.tBodies[0].replaceChildren(...rows)
-    const picker = byId('trend-game')
-    const previous = picker.value
-    const options = completed.map((game) => {
-      const hasTrend = game.roundScores?.slice(0, 24).some(Boolean)
-      return new Option(`第 ${game.game} 局 · ${hasTrend ? '完赛' : '仅终局比分'}`, String(game.game))
-    })
-    picker.replaceChildren(new Option('当前局', ''), ...options)
-    if (completed.some((game) => String(game.game) === previous)) picker.value = previous
   }
   renderTrend(data)
 }
@@ -143,12 +205,13 @@ async function refresh() {
   try {
     const response = await fetch('/api/scoreboard', { cache: 'no-store', signal: AbortSignal.timeout(4000) })
     if (!response.ok) throw Error('Scoreboard unavailable')
-    render(await response.json())
+    const data = await response.json()
+    render(data)
+    if (data.status === 'finished' || data.status === 'stopped') return
   } catch {
     setStatus('error', '连接中断，正在重试')
-  } finally {
-    setTimeout(refresh, 700)
   }
+  setTimeout(refresh, 700)
 }
 
 refresh()

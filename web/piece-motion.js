@@ -39,23 +39,23 @@ export function capturePieces(app) {
   for (const button of app.querySelectorAll(
     '.market-tile, .reserve-space.stored',
   )) {
-    points.set(
-      button.dataset.cmd,
-      position(button.querySelector('.tile'), view),
-    )
+    const estate = button.closest('[data-view-seat]')
+    const key = estate ? `reserve:${estate.dataset.viewSeat}:${button.dataset.slot}` : button.dataset.cmd
+    points.set(key, position(button.querySelector('.tile'), view))
   }
   for (const stack of app.querySelectorAll(
     '.depot .good-tag, .goods-stacks .good-tag',
   )) {
-    const source = stack.closest('.depot')?.id || 'stock'
+    const source = stack.closest('.depot')?.id || 'stock:' + stack.closest('[data-view-seat]').dataset.viewSeat
     points.set(
       `${source}:good:${stack.dataset.good}`,
       position(stack.querySelector('.good-face'), view),
     )
   }
+  for (const marker of app.querySelectorAll('[data-ship-seat]'))
+    points.set('ship:' + marker.dataset.shipSeat, position(marker, view))
   return {
     points,
-    viewSeat: Number(app.querySelector('#estate-panel')?.dataset.viewSeat),
     width: view.innerWidth,
     confirmation: position(app.querySelector('.confirmation-art img'), view),
   }
@@ -67,9 +67,8 @@ export function animatePieces(app, before, previousState, nextState, action) {
   const actor = previousState.active
   const previous = previousState.players[actor]
   const next = nextState.players[actor]
-  const ownBoard =
-    Number(app.querySelector('#estate-panel')?.dataset.viewSeat) === actor
-  const badge = app.querySelector(`[data-cmd="seat:${actor}"] .seat-shield`)
+  const ownBoard = app.querySelector(`[data-view-seat="${actor}"]`)
+  const badge = app.querySelector(`[data-player="${actor}"] .seat-shield`)
   const layer = app.ownerDocument.createElement('div')
   layer.className = 'piece-motion-layer'
   layer.setAttribute('aria-hidden', 'true')
@@ -144,27 +143,22 @@ export function animatePieces(app, before, previousState, nextState, action) {
         flights.push(
           face.animate(
             [{ opacity: 0 }, { opacity: 0, offset: 0.76 }, { opacity: 1 }],
-            { duration: from ? 405 : 275, delay, fill: 'backwards' },
+            { duration: from ? 1000 : 650, delay, fill: 'backwards' },
           ),
         )
     }
-    if (
-      from &&
-      to &&
-      Math.hypot(to.x - from.x, to.y - from.y) <
-        Math.min(620, view.innerWidth * 0.72)
-    ) {
-      fly(markup, good, from, to, 420, delay, false)
+    if (from && to) {
+      fly(markup, good, from, to, 1050, delay, false)
       return
     }
-    // Distant endpoints get a short lift and landing at their real positions.
+    // When one endpoint is offscreen, animate the visible end of the move.
     if (from)
       fly(
         markup,
         good,
         from,
         { ...from, y: from.y - 15, width: from.width * 0.8 },
-        225,
+        600,
         delay,
         false,
       )
@@ -174,8 +168,8 @@ export function animatePieces(app, before, previousState, nextState, action) {
         good,
         { ...to, y: to.y - 15, width: to.width * 0.82 },
         to,
-        285,
-        delay + (from ? 120 : 0),
+        700,
+        delay,
         true,
       )
   }
@@ -183,7 +177,7 @@ export function animatePieces(app, before, previousState, nextState, action) {
   if (action.kind === 'take' || action.kind === 'buy') {
     const slot = action.discard >= 0 ? action.discard : previous.storage.length
     const destination =
-      ownBoard && app.querySelector(`[data-cmd="storage:${slot}"] .tile`)
+      ownBoard?.querySelector(`[data-slot="${slot}"] .tile`)
     transfer(
       art(next.storage[slot]),
       false,
@@ -192,20 +186,18 @@ export function animatePieces(app, before, previousState, nextState, action) {
     )
   } else if (action.kind === 'place') {
     const source =
-      before.viewSeat === actor && before.points.get(`storage:${action.tile}`)
+      before.points.get(`reserve:${actor}:${action.tile}`)
     const destination =
-      ownBoard &&
-      app.querySelector(`[data-cmd="cell:${action.cell}"] .hex-face`)
+      ownBoard?.querySelector(`[data-cell="${action.cell}"] .hex-face`)
     transfer(art(next.estate[action.cell]), false, source, destination)
   } else if (action.kind === 'sell') {
     const source =
-      before.viewSeat === actor &&
-      before.points.get(`stock:good:${action.good}`)
+      before.points.get(`stock:${actor}:good:${action.good}`)
     transfer(
       goodsFace(action.good),
       true,
       source,
-      ownBoard && app.querySelector('.trade-totals'),
+      ownBoard?.querySelector(`.sold-stacks [data-good="${action.good}"] .good-face`),
       22,
     )
   } else if (action.kind === 'collect') {
@@ -214,8 +206,7 @@ export function animatePieces(app, before, previousState, nextState, action) {
       previousState.depotGoods[depot].forEach((count, good) => {
         if (!count || !(action.mask & (1 << good))) return
         const destination =
-          ownBoard &&
-          app.querySelector(`.goods-stacks [data-good="${good}"] .good-face`)
+          ownBoard?.querySelector(`.goods-stacks [data-good="${good}"] .good-face`)
         transfer(
           goodsFace(good),
           true,
@@ -226,10 +217,19 @@ export function animatePieces(app, before, previousState, nextState, action) {
     }
   }
 
+  if (previous.ships !== next.ships) {
+    for (const marker of app.querySelectorAll('[data-ship-seat]')) {
+      const from = visiblePoint(before.points.get('ship:' + marker.dataset.shipSeat))
+      const to = visiblePoint(position(marker, view))
+      if (from && to && (from.x !== to.x || from.y !== to.y))
+        flights.push(marker.animate([
+          { transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'none' }
+        ], { duration: 650, delay: 600, fill: 'backwards', easing: 'ease-in-out' }))
+    }
+  }
   if (!flights.length) return
   if (tableOnly && tableArea) clipMotionLayer(layer, tableArea)
   function clear() {
-    if (!layer.isConnected) return
     layer.remove()
     for (const flight of flights) flight.cancel()
     stopWatching()

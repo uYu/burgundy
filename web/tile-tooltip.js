@@ -31,6 +31,7 @@ export function visibleRect(element, area) {
 
 export function attachTileTooltip(app, tooltip) {
   const name = tooltip.querySelector('strong')
+  const label = tooltip.querySelector('small')
   const effect = tooltip.querySelector('p')
   let anchor = null
 
@@ -68,6 +69,7 @@ export function attachTileTooltip(app, tooltip) {
     if (!tile || tile === anchor) return
     anchor = tile
     name.textContent = tile.dataset.tileName
+    label.textContent = tile.dataset.knowledge ? '知识地块编号 ' + tile.dataset.knowledge : '建造效果'
     effect.textContent = tile.getAttribute('aria-description')
     tooltip.hidden = false
     position()

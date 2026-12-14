@@ -24,6 +24,7 @@ function queryEngine(body) {
     history,
     mode = 0,
     level = 1,
+    duelSearch,
     maps,
     castles,
   } = JSON.parse(body)
@@ -32,6 +33,7 @@ function queryEngine(body) {
     !integer(seed, 0, 4294967295) ||
     !integer(mode, 0, 2) ||
     !integer(level, 0, count === 2 ? 4 : 2) ||
+    (duelSearch !== undefined && (count !== 2 || !['v1', 'v2', 'v3', 'v0.4', 'v0.5', 'v4'].includes(duelSearch))) ||
     !Array.isArray(history) ||
     history.length > 2000 ||
     !history.every((n) => integer(n, 0, 100000))
@@ -45,7 +47,7 @@ function queryEngine(body) {
       maps.length !== count ||
       castles.length !== count ||
       !maps.every((n) => integer(n, 1, 9)) ||
-      !castles.every((n) => integer(n, -1, 36))
+      !castles.every((n) => integer(n, count === 2 ? -2 : -1, 36))
     )
       throw Error('版图或起始城堡参数错误。')
     config = [1, ...maps, ...castles]
@@ -57,7 +59,7 @@ function queryEngine(body) {
   return new Promise((resolve, reject) => {
     const child = execFile(
       binary,
-      [],
+      duelSearch ? ['--duel-search', duelSearch] : [],
       { timeout: 20000, maxBuffer: 8 * 1024 * 1024 },
       (error, stdout) => {
         if (error) {

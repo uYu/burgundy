@@ -58,7 +58,7 @@ export const die = (v, cls = '') =>
   cls +
   '" aria-label="' +
   v +
-  ' 点">' +
+  ' 点" data-face="' + v + '">' +
   Array.from(
     { length: 9 },
     (_, i) => '<i class="' + (pips[v].includes(i) ? 'pip' : '') + '"></i>',
@@ -74,49 +74,38 @@ function goodTag(i, n) {
   </span>`
 }
 export function hero(s, g) {
-  return (
-    '<section class="hero"><div class="hero-copy"><div class="phase-kicker"><i></i>PHASE ' +
-    phases[s.phase - 1] +
-    '<i></i></div><h1>' +
-    (s.finished ? '公国终局' : '第' + ord[s.phase - 1] + '阶段') +
-    '</h1><div class="hero-meta">' +
-    icon('flag', 15) +
-    ' ' +
-    g.count +
-    ' 人对局 <span>·</span> 第 ' +
-    s.round +
-    ' / 5 轮</div></div><div class="phase-track" aria-label="阶段进度">' +
-    phases
-      .map(
-        (p, i) =>
-          '<b class="' +
-          (i === s.phase - 1 ? 'current' : i < s.phase - 1 ? 'past' : '') +
-          (i === s.phase - 1 ? '" aria-current="step">' : '">') +
-          p +
-          '</b>',
-      )
-      .join('') +
-    '</div></section>'
-  )
+  const stage = s.finished ? '公国终局' : '第' + ord[s.phase - 1] + '阶段'
+  const progress = phases.map((phase, i) =>
+    `<li${i + 1 === s.phase ? ' aria-current="step"' : ''}>${phase}</li>`).join('')
+  const order = s.order.map(id => seatName(id, g)).join(' → ')
+  return `<section class="phase-strip" aria-label="对局状态">
+    <h1>${stage}</h1><span>第 <b>${s.round}</b> / 5 轮</span>
+    <span class="phase-order">${g.count} 人对局 · 本轮顺序　${order}</span>
+    ${g.count === 2 ? shipTrack(s, g, true) : ''}
+    <ol aria-label="阶段进度">${progress}</ol></section>`
+}
+export function terrainLegend() {
+  return '<div class="legend" aria-label="领地地形">' + colors.map((name, i) =>
+    `<span><i class="c${i}">${icon(terrainIcons[i], 14)}</i>${name}</span>`).join('') + '</div>'
+}
+const shields = ['castle', 'wheat', 'ship', 'crown']
+function playerDice(p) {
+  return p.dice.map((v, j) => die(v, 'mini' + (p.used[j] ? ' used' : ''))).join('')
 }
 export function seats(s, g, viewedSeat) {
-  const shields = ['castle', 'wheat', 'ship', 'crown']
   const buttons = s.players.map((p, i) => {
     const viewing = i === viewedSeat
     const name = seatName(i, g)
     const subtitle = viewing
       ? icon('check', 12) + '正在查看'
       : '查看领地' + icon('arrow', 13)
-    const dice = p.dice
-      .map((v, j) => die(v, 'mini' + (p.used[j] ? ' used' : '')))
-      .join('')
-    return `<button class="seat${viewing ? ' watch' : ''}" data-cmd="seat:${i}"
+    return `<button class="seat${viewing ? ' watch' : ''}" data-player="${i}" data-cmd="seat:${i}"
       aria-pressed="${viewing}" aria-controls="estate-panel"${i === s.active && !s.finished ? ' aria-current="true"' : ''}
       title="查看${name}的领地、地块与货物">
       <span class="seat-shield s${i}">${icon(shields[i], 22)}</span>
       <span class="seat-name"><strong>${name}</strong> <small>${i < g.humans ? '玩家' : 'AI'}</small>
         <em class="seat-link">${subtitle}</em></span>
-      <span class="seat-dice" title="本轮骰子">${dice}</span>
+      <span class="seat-dice" title="本轮骰子">${playerDice(p)}</span>
       <span class="seat-score">${p.score}<small>分</small></span>
     </button>`
   })
@@ -139,7 +128,7 @@ function panelHeading(mark, text, aside = '') {
 function tileHelp(tile, label) {
   const name = escape(label)
   if (!tile?.desc) return `aria-label="${name}" title="${name}"`
-  return `aria-label="${name}" data-tile-name="${escape(tile.name)}" aria-description="${escape(tile.desc)}"`
+  return `aria-label="${name}" data-tile-name="${escape(tile.name)}"${tile.color === 5 ? ` data-knowledge="${tile.kind}"` : ''} aria-description="${escape(tile.desc)}"`
 }
 export function board(
   s,
@@ -149,6 +138,7 @@ export function board(
   readOnly = false,
   selectedStorage = -1,
   placement = null,
+  paired = false,
 ) {
   const p = s.players[seat]
   const acting = human && seat === s.active && !readOnly && !s.finished
@@ -174,7 +164,7 @@ export function board(
       tone === 'match' ? hint.sameFace : hint.tone === tone,
     ),
   )
-  const help = keys.length
+  const help = !paired && keys.length
     ? '<div class="board-decision-key" aria-label="本次行动的落点提示">' +
       keys
         .map(
@@ -231,7 +221,7 @@ export function board(
       return (
         '<button ' +
         (readOnly ? 'disabled ' : '') +
-        'data-cmd="cell:' +
+        `data-cell="${i}" data-cmd="${paired && !acting ? 'inspect-cell:' + seat : 'cell'}:` +
         i +
         '" ' +
         tileHelp(readOnly ? null : t, title) +
@@ -261,7 +251,7 @@ export function board(
       )
     })
     .join('')
-  const resources = readOnly
+  const resources = readOnly || paired
     ? ''
     : `<div class="map-resources" aria-label="领地资源">
     <div class="map-resource workforce">${icon('workers', 22)}<span>工人</span><b>${p.workers}</b></div>
@@ -269,11 +259,10 @@ export function board(
   </div>`
   return (
     '<div class="map"' +
-    (readOnly ? '' : ' id="estate-map"') +
+    (readOnly ? '' : ` id="estate-map${paired ? '-' + seat : ''}"`) +
     '>' +
     resources +
-    '<span class="map-number">Nº ' +
-    String(p.map).padStart(2, '0') +
+    '<span class="map-number">第 ' + p.map + ' 号公国' +
     `</span><span class="compass" aria-hidden="true">N<span>✧</span></span><div class="hexmap${selectedTile ? ' placing' : ''}">` +
     hexes +
     '</div></div>' +
@@ -292,6 +281,8 @@ export function estate(
 ) {
   const p = s.players[view],
     num = p.estate.filter(Boolean).length
+  const paired = g.count === 2
+  const suffix = paired ? '-' + view : ''
   const acting = human && view === s.active && !s.finished
   const held = Array.from({ length: 3 }, (_, i) => {
     const t = p.storage[i]
@@ -299,10 +290,10 @@ export function estate(
       return '<div class="reserve-space vacant"><span class="reserve-socket" aria-hidden="true"></span><span>空位</span></div>'
     const selected = acting && selectedStorage === i
     const toggle = acting
-      ? `aria-pressed="${selected}" aria-controls="estate-map"`
+      ? `aria-pressed="${selected}" aria-controls="estate-map${suffix}"`
       : ''
     const target = acting && reserveTargets.includes(i)
-    return `<button class="reserve-space stored${target ? ' available-slot' : ''}" data-cmd="storage:${i}" ${tileHelp(t, t.name)} ${toggle}>
+    return `<button class="reserve-space stored${target ? ' available-slot' : ''}" data-slot="${i}" data-cmd="${paired && !acting ? 'inspect-storage:' + view : 'storage'}:${i}" ${tileHelp(t, t.name)} ${toggle}>
       <span class="reserve-socket"><span class="tile">${art(t)}</span></span>
       <span class="reserve-label">${selected ? icon('check', 12) : ''}${escape(t.name)}</span></button>`
   }).join('')
@@ -315,12 +306,19 @@ export function estate(
       ? ''
       : `<button class="return-estate" data-cmd="seat:${home}">${icon('arrow', 13)}返回${homeName === '你' ? '我' : homeName}的领地</button>`
   const meta = `<div class="estate-meta">${back}<span class="quiet">已建 <strong>${num}</strong> / 37</span></div>`
-  const legend = colors
-    .map(
-      (name, i) =>
-        `<span><i class="c${i}">${icon(terrainIcons[i], 14)}</i>${name}</span>`,
-    )
-    .join('')
+  const last = paired && s.log.findLast(([id]) => id === view)
+  const current = view === s.active && !s.finished
+  const header = paired ? `<header class="duel-head seat" data-player="${view}"${current ? ' aria-current="true"' : ''}>
+    <span class="seat-shield s${view}">${icon(shields[view], 20)}</span>
+    <div class="seat-name"><h2>${title}</h2><small>${view < g.humans ? '玩家' : 'AI'}</small></div>
+    <span class="seat-dice" title="本轮骰子">${playerDice(p)}</span>
+    <div class="estate-completion"><span>已建 ${num}/37</span><progress aria-label="已建地块" max="37" value="${num}"></progress></div>
+    <div class="estate-totals" aria-label="领地资源">
+      <span class="workforce">${icon('workers', 15)}工人 <b>${p.workers}</b></span>
+      <span class="treasury">${icon('silver', 15)}银币 <b>${p.silver}</b></span>
+      <span class="seat-score">得分 <b>${p.score}</b></span>
+    </div>
+    </header><div class="estate-last-action">${last ? '上一步 · ' + escape(last[4]) : '尚未行动'}</div>` : panelHeading('castle', title, meta)
   const goodsOnHand = p.goods
     .map((count, good) => {
       if (!count) return ''
@@ -339,22 +337,24 @@ export function estate(
       ${token}<small>${note}</small></button>`
     })
     .join('')
-  return `<section id="estate-panel" data-view-seat="${view}" class="panel estate" tabindex="-1" aria-label="${title}">
-    ${panelHeading('castle', title, meta)}
+  const sold = p.sold.map((count, i) => count ? goodTag(i, count) : '').join('')
+  return `<section id="estate-panel${suffix}" data-view-seat="${view}" class="panel estate" tabindex="-1" aria-label="${title}">
+    ${header}
     <div class="estate-board">
-      <div class="legend" aria-label="领地地形">${legend}</div>
-      ${board(s, view, activeDie, human, false, selectedStorage, placement)}
+      ${paired ? '' : terrainLegend()}
+      ${board(s, view, activeDie, human, false, selectedStorage, placement, paired)}
     </div>
     <div class="estate-stock"><div class="estate-trays">
-      <section id="reserve-tray" tabindex="-1" aria-label="地块预备区">
+      <section id="reserve-tray${suffix}" tabindex="-1" aria-label="地块预备区">
         <h3>${icon('take', 17)}地块预备区 <small>${p.storage.length} / 3</small></h3>
         <div class="reserve-spaces">${held}</div>
       </section>
       <section class="goods-tray" aria-label="持有货物">
         <h3>${icon('box', 17)}持有货物</h3>
         <div class="goods-stacks">${goodsOnHand || '<span class="no-goods">暂无货物</span>'}</div>
-        <p class="trade-totals">已售 ${total(p.sold)} 枚 · 船只 ${p.ships} 艘</p>
       </section>
+      <section class="sold-tray${sold ? '' : ' sold-empty'}" aria-label="已售货物">${sold ? `<h3 class="trade-totals">${icon('sell', 16)}已售货物 <small>${total(p.sold)} 枚 · ${p.sold.filter(n => n > 0).length} 种</small></h3>
+        <div class="sold-stacks">${sold}</div>` : '暂无已售货物'}</section>
     </div></div></section>`
 }
 export const actionNames = {
@@ -565,13 +565,44 @@ export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = fa
     <div class="moves" role="group" aria-label="回合行动">${buttons}</div>
     <button class="hint" data-cmd="hint" ${!human || busy ? 'disabled' : ''}>${icon('spark', 15)} 获取行动建议</button>`
   return `<section id="action-panel" class="panel turn" aria-label="回合行动栏">
-    <div class="turn-dice">
+    <div class="turn-dice s${s.active}">
       ${panelHeading('dice', seatName(s.active, g) + '的回合')}
       <div class="dice-group" role="group" aria-label="本轮行动骰">${dice}</div>
     </div>
     <div class="turn-inner"><div id="action-step">${prompt || normalStep}</div></div>${undoButton}</section>`
 }
-export function market(s, selected, human, method) {
+function shipTrack(s, g, compact = false) {
+  const lastSpace = Math.max(...s.players.map(p =>
+    s.boards[p.map - 1].filter(cell => cell[3] === 1).length))
+  const spaces = Array.from({ length: lastSpace + 1 }, (_, i) => i)
+  const lead = s.players[s.track[0]].ships
+  const second = s.players[s.track[1]].ships
+  const lanes = s.track.map((id, rank) => {
+    const p = s.players[id]
+    const name = seatName(id, g)
+    const gap = lead - p.ships
+    const standing = gap ? `落后 ${gap} 格` : rank ? '同格' : lead === second ? '同格先行' : `领先 ${lead - second} 格`
+    return `<div class="ship-lane" aria-label="${name}，船轨第 ${p.ships} 格，顺位第 ${rank + 1}">
+      <span class="track-name">${name}</span>
+      ${spaces.map(i => i === p.ships
+        ? `<span class="ship-marker s${id}" data-ship-seat="${id}" title="${name} · ${i} 艘船">${icon('ship', 14)}</span>`
+        : '<span class="track-stop"></span>').join('')}<span class="track-gap">${standing}</span></div>`
+  }).join('')
+  return `<section class="${compact ? 'phase-ship' : 'market-ship'}" aria-label="船轨"><h3>${icon('ship', 15)}船轨 ${compact ? '' : '<small>同格按先后排列</small>'}</h3>
+    <div class="ship-track" style="--spaces:${spaces.length}"><div class="ship-lane track-scale"><span></span>${spaces.map(i => '<span>' + i + '</span>').join('')}<span>顺位</span></div>${lanes}</div></section>`
+}
+function publicTracks(s, g) {
+  const supply = s.phaseGoods.map((good, i) => {
+    const now = i + 1 === s.round
+    const status = now ? '本轮' : i + 1 < s.round ? '已投' : '待投'
+    return `<li class="${now ? 'supply-now' : i + 1 < s.round ? 'supply-past' : ''}"${now ? ' aria-current="step"' : ''}>
+      <small>第 ${i + 1} 轮</small><img src="assets/goods/${good + 1}.webp" alt="${good + 1} 号货物">
+      <span>${good + 1}号 ${status}</span></li>`
+  }).join('')
+  return `<div class="public-tracks">${g.count === 2 ? '' : shipTrack(s, g)}
+    <section aria-label="本阶段投货"><h3>${icon('box', 15)}${phases[s.phase - 1]} 阶段投货 <small>本轮投入 ${s.white} 号仓</small></h3><ol class="round-supply">${supply}</ol></section></div>`
+}
+export function market(s, selected, human, method, g) {
   const hints = decisionHints(s, selected, human, -1, method === 'buy')
   const actions =
     human && !s.finished
@@ -580,14 +611,15 @@ export function market(s, selected, human, method) {
 
   function tilesIn(depot) {
     const tiles = s.depots[depot]
-    if (!tiles.length) {
+    const pairedDepot = depot < 6 && s.players.length === 2
+    if (!tiles.length && !pairedDepot) {
       return (
         '<span class="depot-empty">' +
         (depot === 6 ? '已售罄' : '地块已取空') +
         '</span>'
       )
     }
-    return tiles
+    const pieces = tiles
       .map((t, index) => {
         const available =
           depotTileActions(s, selected, depot, index, method).length > 0
@@ -600,6 +632,8 @@ export function market(s, selected, human, method) {
       </button>`
       })
       .join('')
+    const vacant = '<span class="depot-vacant" role="img" aria-label="空地块槽"></span>'
+    return pieces + (pairedDepot ? vacant.repeat(Math.max(0, 2 - tiles.length)) : '')
   }
 
   function cargoIn(depot) {
@@ -662,7 +696,7 @@ export function market(s, selected, human, method) {
         icon('arrow', 14) +
         '</button>',
     ) +
-    '<div class="depot-area"><div class="depots">' +
+    '<div class="depot-area">' + (g ? publicTracks(s, g) : '') + '<div class="depots">' +
     rows +
     '</div></div>' +
     `<section class="black-market" aria-label="黑市">

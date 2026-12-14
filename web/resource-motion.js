@@ -82,7 +82,6 @@ export function animateResources(app, previous, next) {
   const view = doc?.defaultView
   if (!view || doc.hidden || !previous || !next) return
 
-  const estate = app.querySelector('#estate-panel')
   const results = next.finished ? doc.querySelector('dialog[open]') : null
   const toast = doc.querySelector('#toast.show')
   const groups = new Map()
@@ -91,8 +90,8 @@ export function animateResources(app, previous, next) {
   next.players.forEach((player, i) => {
     const changes = resourceChanges(previous.players[i], player)
     if (!changes.length) return
-    const seat = app.querySelector(`[data-cmd="seat:${i}"]`)
-    const board = Number(estate?.dataset.viewSeat) === i ? estate : null
+    const seat = app.querySelector(`[data-player="${i}"]`)
+    const board = app.querySelector(`[data-view-seat="${i}"]`)
     const score = results
       ? results.querySelector(`[data-result-seat="${i}"] h3 b`)
       : seat?.querySelector('.seat-score')
@@ -101,7 +100,7 @@ export function animateResources(app, previous, next) {
       workers: board?.querySelector('.workforce'),
       silver: board?.querySelector('.treasury'),
       goods: board?.querySelector('.goods-tray h3'),
-      ships: board?.querySelector('.trade-totals'),
+      ships: app.querySelector(`[data-ship-seat="${i}"]`),
     }
     const visibleScore = visibleRect(score) ? score : null
     if (
@@ -115,7 +114,7 @@ export function animateResources(app, previous, next) {
           { transform: 'scale(1.12)' },
           { transform: 'scale(1)' },
         ],
-        { duration: 360, easing: 'ease-out' },
+        { duration: 850, easing: 'ease-out' },
       )
     }
     const offscreen = []
@@ -131,7 +130,7 @@ export function animateResources(app, previous, next) {
     if (offscreen.length && toast && !results) {
       const line = doc.createElement('span')
       line.className = 'resource-toast-line'
-      const name = seat?.querySelector('.seat-name strong')?.textContent
+      const name = seat?.querySelector('.seat-name strong, .seat-name h2')?.textContent
       if (name) line.append(doc.createTextNode(name))
       line.append(badges(doc, offscreen))
       toast.append(line)
@@ -178,7 +177,7 @@ export function animateResources(app, previous, next) {
     layer.remove()
     for (const line of toastLines) line.remove()
   }
-  const timer = view.setTimeout(clear, 1650)
+  const timer = view.setTimeout(clear, 2100)
   const stopWatching = watchMotionViewport(view, frame, clear)
   return clear
 }

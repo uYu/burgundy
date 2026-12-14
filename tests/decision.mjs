@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { decisionHints } from '../web/decision.js'
-import { board, estate, market, seats, turn } from '../web/view.js'
+import { board, estate, hero, market, seats, turn } from '../web/view.js'
 
 function example() {
   const layout = [2, 3, 2, 5, 6].map((face, i) => [i, 0, face, 0])
@@ -172,6 +172,38 @@ test('An opponent estate is discoverable, inspectable and leads back to the acti
   assert.doesNotMatch(away, /class="hex c\d target-(?:ready|match|adjust)/)
 })
 
+test('Ship markers use current track rank even on a tie, and supply follows the phase and round', () => {
+  const s = example()
+  const g = { count: 2, humans: 1 }
+  Object.assign(s, { phase: 2, round: 3, white: 6, phaseGoods: [3, 2, 4, 2, 1], track: [1, 0], order: [0, 1] })
+  s.boards[0][0][3] = 1
+  s.players.forEach(p => { p.ships = 1 })
+  const html = hero(s, g) + market(s, 0, true, undefined, g)
+  assert.deepEqual([...html.matchAll(/aria-label="([^"]+)，船轨第 (\d+) 格，顺位第 (\d+)"/g)].map(m => m.slice(1)), [
+    ['菲利普', '1', '1'], ['你', '1', '2'],
+  ])
+  assert.deepEqual([...html.matchAll(/class="track-stop"><\/span><span class="ship-marker s(\d)" data-ship-seat="(\d)"/g)].map(m => m.slice(1)), [
+    ['1', '1'], ['0', '0'],
+  ])
+  assert.match(html, /B 阶段投货/)
+  assert.match(html, /class="track-gap">同格先行</)
+  assert.match(html, /class="track-name">菲利普</)
+  s.players[1].ships = 0
+  s.track = [0, 1]
+  const ahead = hero(s, g)
+  assert.match(ahead, /class="track-gap">领先 1 格</)
+  assert.match(ahead, /class="track-gap">落后 1 格</)
+  assert.match(html, /本轮投入 6 号仓/)
+  assert.deepEqual([...html.matchAll(/<span>(\d)号 (已投|本轮|待投)<\/span>/g)].map(m => m.slice(1)), [
+    ['4', '已投'], ['3', '已投'], ['5', '本轮'], ['3', '待投'], ['2', '待投'],
+  ])
+  Object.assign(s, { phase: 3, round: 1, phaseGoods: [0, 1, 2, 3, 4] })
+  const newPhase = market(s, 0, true, undefined, g)
+  assert.match(newPhase, /C 阶段投货/)
+  assert.match(newPhase, /1号 本轮/)
+  assert.doesNotMatch(newPhase, /号 已投/)
+})
+
 test('Market, reserve and built tiles expose their own rule text for hover and focus', () => {
   const s = example()
   const warehouse = {
@@ -191,6 +223,8 @@ test('Market, reserve and built tiles expose their own rule text for hover and f
   s.players[0].storage = [knowledge]
   s.players[0].estate[0] = warehouse
   const supply = market(s, 0, true)
+  assert.equal((supply.match(/class="depot-vacant"/g) || []).length, 11)
+  assert.match(supply, /data-knowledge="16"/)
   for (const [html, cmd, tile] of [
     [supply, 'depot:5:0', warehouse],
     [supply, 'depot:6:0', knowledge],

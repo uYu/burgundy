@@ -172,121 +172,52 @@ main {
   padding-top: 18px;
   padding-bottom: 30px;
 }
-.hero {
-  min-height: 66px;
-  overflow: hidden;
-  isolation: isolate;
+.phase-strip {
   position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  background: #3e4133;
-  border: 1px solid #655d40;
+  gap: 18px;
+  min-height: 48px;
+  padding: 6px 16px;
+  border: 1px solid #d2c6af;
   border-radius: var(--panel-radius);
+  background: #f4efe3;
+  color: #504433;
+  overflow: hidden;
 }
-.hero:before {
-  position: absolute;
-  inset: 0;
+.phase-strip::before {
   content: '';
-  z-index: -2;
-  background:
-    linear-gradient(
-      90deg,
-      #2c382f 0%,
-      #384234ed 16%,
-      #4e5337ca 28%,
-      #68674630 51%,
-      transparent 75%
-    ),
-    url('assets/valley.webp') right 27% / min(100%, 980px) auto no-repeat;
-}
-.hero:after {
-  content: '';
-  pointer-events: none;
   position: absolute;
-  inset: 6px;
-  border: 1px solid #e4cda65a;
-  border-radius: 3px;
+  z-index: -1;
+  inset: 0 0 0 45%;
+  background: url('assets/valley.webp') right 31% / cover no-repeat;
+  mask-image: linear-gradient(to right, transparent, black 45%);
+  opacity: .16;
 }
-.hero-copy {
-  display: grid;
-  grid-template-areas: 'phase round' 'title round';
-  gap: 2px 22px;
-  align-items: center;
-  padding: 9px 24px;
-  color: #fff8e8;
-  text-shadow: 0 1px 3px #302d2c33;
-}
-.phase-kicker {
-  grid-area: phase;
-  font:
-    600 10px/1.2 Georgia,
-    serif;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  letter-spacing: 3px;
-  color: #ead2a3;
-}
-.phase-kicker i {
-  width: 22px;
-  height: 1px;
-  background: #c4ac78;
-}
-.phase-kicker i:first-child {
-  width: 12px;
-}
-.hero h1 {
-  grid-area: title;
-  font: 700 27px/1.18 var(--serif);
-  letter-spacing: 2px;
-}
-.hero-meta {
-  grid-area: round;
+.phase-strip h1 { font: 700 19px/1.2 var(--serif); }
+.phase-strip > span { font-size: 13px; }
+.phase-order { padding-left: 16px; border-left: 1px solid #cbbfa7; }
+.phase-strip ol {
+  list-style: none;
   display: flex;
   gap: 8px;
   align-items: center;
-  font-size: 13px;
-  letter-spacing: 0.6px;
-  color: #f4e8ce;
-  padding-left: 18px;
-  border-left: 1px solid #c5b79477;
-  white-space: nowrap;
+  margin: 0 0 0 auto;
+  padding: 0;
+  font: 600 14px Georgia, serif;
+  color: #655c50;
 }
-.hero-meta span {
-  margin: 0 2px;
-  color: #c4b083;
+.phase-strip li { position: relative; padding: 2px 0; }
+.phase-strip li + li::before { content: '·'; margin-right: 8px; color: #897c68; }
+.phase-strip li[aria-current] { color: var(--wine); font-weight: 800; }
+.phase-strip li[aria-current]::after {
+  content: ''; position: absolute; bottom: -2px; right: 0;
+  width: 1em; height: 2px; background: currentColor;
 }
-.phase-track {
-  display: flex;
-  align-items: center;
-  margin-right: 17px;
-  padding: 3px 7px;
-  color: #ece2c6;
-  background: #3b382bdd;
-  border: 1px solid #dfca965c;
-  border-radius: 25px;
-  position: relative;
-}
-.phase-track b {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  font:
-    14px Georgia,
-    serif;
-}
-.phase-track b + b {
-  margin-left: 5px;
-}
-.phase-track .current {
-  color: #4c3525;
-  background: #f1d7a2;
-}
-.phase-track .past {
-  color: #cbac70;
+@media (max-width: 720px) {
+  .phase-strip { flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px; }
+  .phase-order { padding-left: 0; border: 0; }
 }
 .roster {
   display: flex;
@@ -326,19 +257,14 @@ main {
   display: grid;
   place-items: center;
   clip-path: polygon(0 0, 100% 0, 94% 63%, 78% 82%, 50% 100%, 21% 82%, 7% 63%);
-  background: #85394b;
+  background: var(--seat-color);
   color: #f8dfae;
   padding-bottom: 4px;
 }
-.s1 {
-  background: #41605b;
-}
-.s2 {
-  background: #7d663b;
-}
-.s3 {
-  background: #505a79;
-}
+.s0, [data-player="0"] { --seat-color: #85394b; }
+.s1, [data-player="1"] { --seat-color: #41605b; }
+.s2, [data-player="2"] { --seat-color: #7d663b; }
+.s3, [data-player="3"] { --seat-color: #505a79; }
 .seat-name {
   line-height: 1.35;
 }
@@ -749,9 +675,20 @@ main {
   color: #837b6d;
   font-size: 11px;
 }
-.table-foot span {
+.table-foot small {
   margin-inline-start: auto;
+  color: #6b6257;
+  font: 12px var(--sans);
 }
+.table-foot .legend, .table-foot .board-decision-key {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  gap: 4px 10px;
+}
+.table-foot { flex-wrap: wrap; gap: 7px 18px; }
+.table-foot .legend i { width: 18px; height: 18px; }
 .turn-inner {
   padding: 15px 20px 10px;
 }
@@ -800,13 +737,10 @@ main {
   border-color: #97733e;
   background: #f2e6ce;
 }
-.chosen .die {
-  --pip: #ffead3;
-  border-color: #633342;
-  background: linear-gradient(140deg, #98465c, #68273b);
-  box-shadow:
-    inset 0 -2px 1px #3f1829,
-    0 1px 2px #4a332637;
+.turn-dice .die, .seat-dice .die {
+  --pip: #fff5df;
+  background: var(--seat-color);
+  border-color: color-mix(in srgb, var(--seat-color) 78%, #201813);
 }
 .spent .die {
   opacity: 0.35;
@@ -1274,9 +1208,6 @@ form .primary {
   .seat {
     padding: 8px 12px;
   }
-  .hero {
-    min-height: 60px;
-  }
   .market-tile .tile {
     width: 30px;
   }
@@ -1332,38 +1263,6 @@ form .primary {
   }
   main {
     padding-top: 12px;
-  }
-  .hero {
-    min-height: 52px;
-  }
-  .hero-copy {
-    grid-template-areas: 'title round';
-    gap: 12px;
-    padding: 5px 14px;
-  }
-  .hero h1 {
-    font-size: 21px;
-    letter-spacing: 1px;
-  }
-  .phase-kicker {
-    display: none;
-  }
-  .hero-meta {
-    padding-left: 10px;
-    font-size: 12px;
-    gap: 4px;
-  }
-  .phase-track {
-    margin: 0 12px 0 0;
-    padding: 3px;
-  }
-  .phase-track b {
-    height: 16px;
-    width: 16px;
-    font-size: 11px;
-  }
-  .phase-track b + b {
-    margin-left: 1px;
   }
   .roster {
     margin: 9px 0 12px;
@@ -1469,11 +1368,6 @@ form .primary {
   .inventory {
     padding: 12px;
   }
-  .hero:before {
-    background-position:
-      center,
-      right 25%;
-  }
   .slots {
     gap: 5px;
   }
@@ -1497,24 +1391,6 @@ form .primary {
   .top-inner .new-game {
     grid-area: 1 / 2;
   }
-  .hero-copy {
-    grid-template-areas: 'title' 'round';
-    gap: 1px;
-    padding: 4px 14px;
-  }
-  .hero h1 {
-    font-size: 19px;
-  }
-  .hero-meta {
-    padding: 0;
-    border: 0;
-    font-size: 11px;
-    line-height: 1.3;
-  }
-  .hero-meta .icon {
-    width: 12px;
-    height: 12px;
-  }
 }
 @media (max-width: 365px) {
   .top-inner nav {
@@ -1525,9 +1401,6 @@ form .primary {
   }
   .brand small {
     display: none;
-  }
-  .hero-copy {
-    padding-left: 13px;
   }
   .stock {
     gap: 4px;

@@ -6,6 +6,66 @@
   display: grid;
   min-width: 0;
 }
+.market .depot-area:has(.public-tracks) { grid-template-rows: auto 1fr; }
+.public-tracks { padding: 8px 10px 10px; background: #faf6ed; border-bottom: 1px solid var(--line); }
+.public-tracks h3 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 4px;
+  font: 650 13px/1.4 var(--sans);
+  color: #544633;
+}
+.public-tracks h3 small { color: var(--muted); font: 12px var(--sans); margin-left: auto; }
+.ship-track { margin-bottom: 7px; }
+.ship-lane {
+  display: grid;
+  grid-template-columns: 52px repeat(var(--spaces), minmax(0, 1fr)) 66px;
+  justify-items: center;
+  align-items: center;
+  min-height: 20px;
+  background: linear-gradient(#d5cbb6, #d5cbb6) 52px center / calc(100% - 118px) 1px no-repeat;
+}
+.track-scale { background: none; min-height: 13px; font: 12px/1 var(--sans); color: #6f6350; }
+.track-name { justify-self: start; font: 12px/1.2 var(--sans); color: #4e463a; }
+.track-gap { justify-self: end; color: #5c5042; font: 12px/1.2 var(--sans); }
+.ship-lane:not(.track-scale) > :nth-last-child(2) { outline: 1px solid #786c55; outline-offset: 2px; }
+.track-stop { width: 5px; height: 5px; border-radius: 50%; background: #8a795c; }
+.ship-marker {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 17px;
+  border-radius: 5px;
+  color: #fff6df;
+  background: var(--seat-color);
+}
+.ship-marker.s0 { background: var(--wine); }
+.round-supply {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px;
+}
+.round-supply li {
+  display: grid; justify-items: center; gap: 2px;
+  padding: 3px 0; border: 1px solid var(--line); border-radius: 4px;
+  background: #fffaf0; color: #5d503f; font: 12px/1.2 var(--sans);
+}
+.round-supply img { width: 24px; height: 24px; border-radius: 3px; }
+.round-supply small { font-size: 12px; }
+.round-supply li { border-style: dashed; }
+.round-supply .supply-now {
+  border: 1px solid var(--wine);
+  box-shadow: inset 0 0 0 1px var(--wine);
+  background: #f7e9da;
+  color: var(--wine);
+  font-weight: 700;
+}
+.round-supply .supply-past { border-style: solid; background: #f0ece2; color: #62594c; }
+.round-supply .supply-past small::before { content: "✓ "; }
+.round-supply .supply-past img { opacity: .35; }
+.duel-table .market .panel-head { min-height: 37px; padding: 5px 10px; }
+.duel-table .market .depot { padding: 5px; }
+.duel-table .market .depot-row { row-gap: 3px; }
 .market .text-button {
   display: inline-flex;
   align-items: center;
@@ -50,7 +110,7 @@
   margin-inline-start: auto;
   padding: 1px 4px;
   border-radius: 3px;
-  font-size: clamp(11px, 2cqi, 13px);
+  font-size: clamp(12px, 2cqi, 13px);
   color: #67563a;
   line-height: 1.45;
   white-space: nowrap;
@@ -254,6 +314,13 @@
   font-size: 13px;
 }
 @media (min-width: 961px) {
+  .table-grid .market .market-tile { max-width: none; }
+  .table-grid .market .market-tile .tile { width: var(--tile-art-width); }
+  .table-grid .depot-vacant {
+    width: var(--table-hex);
+    align-self: start;
+    margin-block-end: 15px;
+  }
   .market .black-market .depot-tiles {
     --black-min: 44px;
   }
@@ -276,4 +343,105 @@
     padding-inline: 2px;
     gap: 3px;
   }
+}
+
+.market[data-players='2'] .depot .depot-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-items: center;
+}
+.market[data-players='2'] .depot .market-tile { width: 100%; }
+.depot-vacant {
+  display: block;
+  align-self: center;
+  width: min(76%, 43px);
+  aspect-ratio: 144 / 166;
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 51'%3E%3Cpath d='m22 2 20 12v23L22 49 2 37V14Z' fill='none' stroke='%23aa9b7e' stroke-dasharray='3 3'/%3E%3C/svg%3E");
+}
+@media (min-width: 961px) {
+  .duel-table > .market { display: grid; grid-template-rows: auto 1fr auto; }
+  .duel-table .public-tracks { padding: 4px 8px 6px; }
+  .duel-table .round-supply li { grid-template-columns: auto auto; justify-content: center; align-items: center; gap: 2px 4px; }
+  .duel-table .round-supply small { grid-column: 1 / -1; }
+  .duel-table .round-supply img { width: 18px; height: 18px; }
+  .duel-table .depot-id { gap: 2px 4px; font-size: 14px; }
+  .duel-table .depot-status { padding-inline: 2px; }
+  .duel-table .market .depot-goods { --cargo-face: 21px; gap: 2px 4px; min-height: 22px; padding: 2px 0; }
+  .duel-table .depot-goods .good-type, .duel-table .depot-goods .good-tag b { font-size: 12px; }
+  .duel-table .market .black-market { display: grid; grid-template-columns: minmax(68px, auto) 1fr; align-items: center; gap: 5px; padding: 4px 8px; }
+  .duel-table .black-label { display: grid; justify-content: start; }
+  .duel-table .black-label small { margin: 0; font-size: 12px; white-space: normal; max-width: 7em; }
+  .duel-table .round-supply li > span { white-space: nowrap; }
+  /* Six goods types can accumulate in a depot across multiple phases. */
+  .duel-table .depot-goods:has(.good-tag:nth-of-type(4)) {
+    display: grid;
+    grid-template-columns: 14px repeat(3, minmax(0, 1fr));
+    gap: 1px 2px;
+    --cargo-face: 14px;
+  }
+  .duel-table .depot-goods:has(.good-tag:nth-of-type(4)) .cargo-label {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    writing-mode: vertical-rl;
+    line-height: 1;
+  }
+  .duel-table .depot-goods:has(.good-tag:nth-of-type(4)) .good-tag { column-gap: 1px; }
+  .duel-table .depots:has(.good-tag:nth-of-type(4)) .depot { row-gap: 2px; }
+
+}
+
+@media (min-width: 961px) {
+  @container (max-width: 400px) {
+    .duel-table .round-supply li { grid-template-columns: minmax(0, 1fr); }
+    .duel-table .round-supply li > span { white-space: normal; }
+  }
+}
+
+.phase-ship {
+  flex: 1 1 280px;
+  max-width: 440px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  padding-left: 16px;
+  border-left: 1px solid #cbbfa7;
+}
+.phase-ship h3 { flex: none; display: flex; align-items: center; gap: 4px; font: 650 13px var(--sans); }
+.phase-ship .ship-track { flex: 1; margin: 0; min-width: 0; }
+.phase-ship .ship-lane { min-height: 15px; }
+.phase-ship .track-scale { min-height: 12px; }
+.phase-ship .ship-marker { height: 15px; }
+.phase-strip:has(.phase-ship) { padding-block: 0; }
+.phase-strip:has(.phase-ship) ol { margin-left: 8px; }
+@media (min-width: 961px) and (min-height: 1200px) and (max-aspect-ratio: 1/1) {
+  .duel-table > .market {
+    grid-template-columns: minmax(calc(4 * var(--table-hex) + 42px), 1fr) minmax(0, 3fr);
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas: "heading depots" "supply depots" "black depots";
+  }
+  .duel-table .market .panel-head { grid-area: heading; flex-wrap: wrap; gap: 2px 6px; }
+  .duel-table .depot-area { display: contents; }
+  .duel-table .public-tracks { grid-area: supply; }
+  .duel-table .round-supply { grid-template-columns: 1fr; gap: 2px; }
+  .duel-table .round-supply li {
+    grid-template-columns: 1fr 22px 1.4fr;
+    justify-items: start;
+    gap: 6px;
+    padding: 2px 7px;
+  }
+  .duel-table .round-supply small { grid-column: 1; }
+  .duel-table .depots { grid-area: depots; border-inline-start: 1px solid var(--line); container-type: inline-size; }
+  .duel-table .market .depot { padding: 8px; }
+  .duel-table .market .black-market {
+    grid-area: black;
+    display: block;
+  }
+  .duel-table .black-label { display: flex; gap: 4px; }
+  .duel-table .market .black-market .depot-tiles { grid-auto-columns: minmax(0, 1fr); }
+}
+@media (max-width: 960px) {
+  .duel-table .market .depot-tiles .market-tile { max-width: 63px; }
+  .phase-strip:has(.phase-ship) { flex-wrap: wrap; }
+  .phase-ship { min-width: min(280px, 100%); padding: 3px 6px; }
 }

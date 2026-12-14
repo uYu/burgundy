@@ -15,6 +15,7 @@
         <span id="status" role="status">正在连接</span>
       </header>
       <h1>双人对测记分牌</h1>
+      <p id="match-settings" hidden></p>
       <section class="series" aria-labelledby="series-title">
         <div class="section-head">
           <h2 id="series-title">大局比分</h2>
@@ -25,6 +26,7 @@
           <span class="divider" aria-hidden="true">∶</span>
           <div><strong id="wins-b">–</strong><span class="engine-b">棋手二</span></div>
         </div>
+        <p id="mean-scores" hidden></p>
       </section>
       <section class="game" aria-labelledby="game-title">
         <div class="section-head">
@@ -47,6 +49,11 @@
           <p id="move"></p>
         </div>
       </section>
+      <details id="live-games" open hidden>
+        <summary id="live-count">进行中的对局</summary>
+        <p class="live-legend">左边为<span class="engine-a">棋手一</span>，右边为<span class="engine-b">棋手二</span>。换座后顺序相同。</p>
+        <div id="live-grid"></div>
+      </details>
       <section class="results" aria-labelledby="results-title">
         <div class="section-head"><h2 id="results-title">完赛记录</h2></div>
         <p id="empty-results">首局结束后显示结果。</p>

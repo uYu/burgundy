@@ -253,6 +253,8 @@ test('Selecting a die, taking, building in either order, selling, and buying use
   })
   assert.equal(table.state.players[0].estate[11].name, '仓库')
   const sale = table.state.actions.findIndex((action) => action.kind === 'sell')
+  const good = table.state.actions[sale].good
+  const soldCount = table.state.players[0].goods[good]
   const beforeSale = table.history.slice()
   click('sell-good:' + sale)
   assert.match(step(), /整叠售出可得/)
@@ -265,6 +267,10 @@ test('Selecting a die, taking, building in either order, selling, and buying use
     click('play:' + sale)
   })
   assert.equal(table.state.players[0].silver, 2)
+  const soldTray = (id) => region(table.html, 'estate-panel-' + id).split('aria-label="已售货物"')[1]
+  assert.match(soldTray(0), new RegExp(soldCount + ' 枚 · 1 种'))
+  assert.match(soldTray(0), new RegExp('aria-label="' + (good + 1) + ' 号货物，共 ' + soldCount + ' 枚"'))
+  assert.match(soldTray(1), />暂无已售货物<\/section>/)
   await confirmMove('buy', () => click('depot:6:0'))
   assert.equal(table.state.players[0].silver, 0)
 })
@@ -273,6 +279,11 @@ test('A placement preview keeps its tile on map clicks until explicit confirmati
   const history = [0, 2, 9, 12]
   const table = await loadTable(5, history)
   const { click, step } = table
+  for (const id of [0, 1]) {
+    const panel = region(table.html, 'estate-panel-' + id)
+    assert.equal([...region(panel, 'estate-map-' + id).matchAll(/data-cell="/g)].length, 37)
+    assert.ok(region(panel, 'reserve-tray-' + id))
+  }
   click('storage:0')
   assert.match(step(), /1 工人 · 2 格/)
   click('die:1')
@@ -282,6 +293,10 @@ test('A placement preview keeps its tile on map clicks until explicit confirmati
   assert.match(step(), /1 工人 · 2 格/)
   click('cell:11')
   const preview = step()
+  click('inspect-cell:1:11')
+  assert.equal(step(), preview)
+  click('inspect-cell:1:18')
+  assert.equal(step(), preview)
   assert.match(preview, /建造「仓库」/)
   assert.match(preview, /领地第 12 格/)
   assert.match(preview, /花费 1 名工人/)

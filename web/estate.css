@@ -191,9 +191,6 @@
   --socket-edge: var(--wine);
   --socket-fill: #d7bba4;
 }
-.stored[aria-pressed='true'] .reserve-socket .tile {
-  inset: 5px;
-}
 .stored[aria-pressed='true'] .reserve-label {
   color: var(--wine);
   font-weight: 700;
@@ -203,6 +200,185 @@
 }
 .goods-tray {
   border-inline-start: 1px solid var(--line);
+}
+.estate-trays .sold-tray {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  padding-block: 7px;
+  border-top: 1px solid var(--line);
+}
+.sold-tray h3 { margin: 0; font-size: 13px; }
+.sold-stacks { display: flex; flex-wrap: wrap; gap: 5px 10px; }
+.sold-stacks .good-tag {
+  width: auto;
+  grid-template-columns: 24px auto;
+  gap: 0 4px;
+  font-size: 11px;
+}
+.sold-stacks .good-face { grid-area: 1 / 1 / span 2; }
+.sold-stacks .good-type, .sold-stacks .good-tag b { grid-column: 2; font-size: 12px; }
+
+body:has(.duel-table) { --table-width: 1560px; }
+.table-grid.duel-table {
+  align-items: start;
+  margin-top: var(--table-gap);
+  gap: var(--table-gap);
+}
+.duel-table > .panel { display: block; grid-column: auto; grid-row: auto; }
+.duel-head.seat {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 4px 8px;
+  padding: 8px 12px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.duel-head .seat-shield { width: 25px; height: 29px; }
+.duel-head .seat-shield svg { width: 16px; }
+.duel-head .seat-name { display: flex; align-items: center; gap: 5px; }
+.duel-head h2 { font: 700 17px/1.2 var(--serif); }
+.duel-head .seat-name small { font-size: 12px; color: #65594b; }
+.duel-head .seat-dice { margin: 0; }
+.estate-completion { display: grid; gap: 3px; color: #62574a; font: 12px/1.15 var(--sans); }
+.estate-completion progress {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #e7dfcf;
+  color: #586748;
+}
+.estate-completion progress::-webkit-progress-bar { background: #e7dfcf; }
+.estate-completion progress::-webkit-progress-value { background: #586748; }
+.estate-completion progress::-moz-progress-bar { background: #586748; }
+.estate-totals {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  color: #584937;
+  font: 12px/1.4 var(--sans);
+}
+.estate-totals > span { display: inline-flex; align-items: baseline; gap: 4px; }
+.estate-totals .icon { align-self: center; }
+.estate-totals .seat-score { margin: 0; font: inherit; color: inherit; }
+.estate-totals b { font: 700 17px/1 Georgia, serif; font-variant-numeric: tabular-nums; }
+.estate-last-action { padding: 0 12px 4px; color: #6b6257; font: 12px/1.4 var(--sans); }
+.duel-table .goods-stacks {
+  --goods-size: 39px;
+  min-height: 36px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 50px));
+  align-items: start;
+  gap: 3px;
+}
+.duel-table .goods-stacks .good-tag { max-width: 100%; }
+.duel-table .goods-stacks .good-type { white-space: nowrap; }
+.duel-table .estate-trays h3 { margin-bottom: 3px; }
+.duel-table .estate-trays > section { padding: 6px 9px; }
+.estate-trays .sold-tray.sold-empty { padding-block: 3px; font: 12px/1.4 var(--sans); color: #6b6257; }
+.sold-stacks .good-type, .sold-stacks .good-tag b, .sell-stack small { font-size: 12px; }
+.duel-table .estate .map-number { left: 7px; bottom: 6px; font-size: 12px; }
+.duel-table .compass { right: 8px; bottom: 5px; }
+.duel-table .compass span { font-size: 24px; }
+/* Resolve the length before the map and depot containers establish their own
+   coordinate systems. A cell is 14.02% of the map. */
+@property --table-hex {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 48px;
+}
+@media (min-width: 961px) {
+  .table-scroll, #action-panel { container-type: inline-size; }
+  .table-grid, #action-step {
+    --map-space: calc((100cqw - var(--table-gap)) * .51 - 22px);
+    /* Fit the multiplayer action bar and all eight black-market slots. */
+    --table-hex: min(var(--map-space) * .1402, 68px);
+    --tile-rim: 1.6px;
+    --tile-art-width: calc(var(--table-hex) - 2 * var(--tile-rim));
+  }
+  #app:has(.market[data-players='4']) :is(.table-grid, #action-step) {
+    --table-hex: min(5.1cqw, 68px);
+  }
+  /* The action bar and table share their gutters. Use the viewport height so
+     opening a confirmation cannot resize the pieces under the pointer. */
+  #app:has(.duel-table) :is(.table-grid, #action-step) {
+    --map-space: calc((100cqw - 2 * var(--table-gap)) / 3.08 - 12px);
+    /* Map and reserve together take 7.63 tile widths below the fixed rows. */
+    --height-limit: calc((100dvh - 437px) / 7.63);
+    --table-hex: min(min(var(--map-space), 570px) * .1402, max(38px, var(--height-limit)));
+  }
+  .table-grid .estate .hexmap { width: calc(var(--table-hex) / .1402); }
+  .table-grid .hex { height: auto; aspect-ratio: 144 / 166; }
+  .table-grid .reserve-socket { width: var(--table-hex); }
+  /* Highlights change the rim color, never the size of the artwork. */
+  .table-grid .reserve-space .reserve-socket .tile,
+  .table-grid .hex:is(.built, :has(.placement-preview), :is(:hover, :focus-visible):has(.placement-hover)) .hex-face {
+    inset: calc(var(--tile-rim) * 166 / 144) var(--tile-rim);
+  }
+  .table-grid.duel-table {
+    /* Preferred height includes a full-width hex map and the inventory. The
+       game's actual contents determine the lower limit, including full depots. */
+    flex: 0 1 calc(min(29.46cqw, 528px) + 225px);
+    min-height: min-content;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr) minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(210px, 1fr) auto;
+    row-gap: 0;
+    align-items: stretch;
+    margin: 0;
+  }
+  .duel-table > .estate {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: 1 / span 4;
+    row-gap: 0;
+  }
+  .duel-table > .estate:first-child { grid-column: 1; }
+  .duel-table > .estate:last-child { grid-column: 3; }
+  .duel-table > .market { grid-area: 1 / 2 / span 4; }
+  .duel-table .estate-board {
+    grid-template-rows: 1fr;
+    min-height: 0;
+    min-width: 0;
+    align-self: stretch;
+  }
+  .duel-table .map { container-type: inline-size; padding: 5px; }
+  .duel-table .estate-stock { align-content: start; background: #f8f3e8; }
+  .duel-table .goods-stacks { grid-template-columns: repeat(3, minmax(0, 56px)); }
+  .duel-table .sell-stack { padding-inline: 0; }
+  .duel-table .sell-stack small { word-break: keep-all; line-height: 1.25; }
+  .duel-table .sold-stacks { gap: 3px 7px; }
+  .duel-table .estate-trays .sold-tray { padding-block: 4px; }
+}
+@media (min-width: 650px) and (max-width: 960px) {
+  .table-grid.duel-table { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .duel-table > .market { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 960px) {
+  .duel-table .reserve-socket { max-width: 42px; }
+  .stored[aria-pressed='true'] .reserve-socket .tile { inset: 5px; }
+}
+/* A tall desktop pane has room for two larger estates and a shared market
+   below. The two estates still use the same four board and inventory rows. */
+@media (min-width: 961px) and (min-height: 1200px) and (max-aspect-ratio: 1/1) {
+  #app:has(.duel-table) :is(.table-grid, #action-step) {
+    --map-space: calc((100cqw - var(--table-gap)) / 2 - 12px);
+    /* The two depot rows below the estates add 2.31 tile widths. */
+    --height-limit: calc((100dvh - 650px) / 9.94);
+  }
+  .table-grid.duel-table {
+    flex-basis: calc(min(45.36cqw, 528px) + 600px);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto minmax(210px, 1fr) auto auto;
+  }
+  .duel-table > .estate:last-child { grid-column: 2; }
+  .duel-table > .market { grid-area: 5 / 1 / auto / -1; margin-block-start: var(--table-gap); }
 }
 .goods-stacks {
   display: flex;
@@ -259,7 +435,7 @@
   }
 }
 @container (max-width: 345px) {
-  .estate .map {
+  .estate .map:has(.map-resources) {
     padding-top: 24px;
   }
   .estate-trays h3 {

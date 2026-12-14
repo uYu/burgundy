@@ -2,6 +2,7 @@ import { icon, crest } from './icons.js'
 import {
   board,
   hero,
+  terrainLegend,
   seats,
   estate,
   turn,
@@ -54,6 +55,7 @@ function load() {
       v.humans > v.count
     )
       throw Error('无法读取存档。')
+    if (v.duelSearch === 'v4') v.duelSearch = 'v0.4'
     return v
   } catch {
     return null
@@ -101,6 +103,7 @@ async function request(config, mode = 0, level = config.level, signal) {
       history: config.history,
       maps: config.maps,
       castles: config.castles,
+      duelSearch: config.duelSearch,
       mode,
       level,
     }),
@@ -116,32 +119,27 @@ function render() {
   hideTileTooltip()
   app.setAttribute('aria-busy', String(busy))
   const scrollTop = app.querySelector('.table-scroll')?.scrollTop || 0
+  const paired = g.count === 2
+  const estateFor = (id) => estate(s, g, id, selected, human(),
+    tableChoice?.storage ?? -1, tableChoice?.reserveTargets,
+    pendingAction && s.actions[pendingAction.index].kind === 'place'
+      ? s.actions[pendingAction.index] : null)
   app.innerHTML =
     turn(s, g, selected, human(), busy || undoRoundOpen, actionStep(),
       !undoRoundOpen && (!busy || aiController !== null) && roundStartIndex() >= 0) +
     `<div class="table-scroll"${undoRoundOpen ? ' inert' : ''}>` +
     hero(s, g) +
-    seats(s, g, seat) +
-    '<div class="table-grid">' +
-    estate(
-      s,
-      g,
-      seat,
-      selected,
-      human(),
-      tableChoice?.storage ?? -1,
-      tableChoice?.reserveTargets,
-      pendingAction && s.actions[pendingAction.index].kind === 'place'
-        ? s.actions[pendingAction.index]
-        : null,
-    ) +
-    market(s, selected, human(), selectedDepotMethod()) +
+    (paired ? '' : seats(s, g, seat)) +
+    `<div class="table-grid${paired ? ' duel-table' : ''}">` +
+    estateFor(paired ? 0 : seat) +
+    market(s, selected, human(), selectedDepotMethod(), g) +
+    (paired ? estateFor(1) : '') +
     '</div><footer class="table-foot">' +
-    icon('check', 14) +
-    (storeWarn ? '本局暂未保存' : '本机自动保存') +
-    '<span>经典基础版 · 第 ' +
-    s.players[seat].map +
-    ' 号公国</span></footer></div>'
+    (paired ? terrainLegend() + `<div class="board-decision-key" aria-label="棋盘标记">
+      <span><i class="key-match"></i>同骰点</span><span><i class="key-ready">✓</i>可直接建造</span>
+      <span><i class="key-adjust">1</i>调点工人数</span></div>` : '') +
+    '<small>' + icon('check', 13) + (storeWarn ? '本局暂未保存' : '本机自动保存') +
+    ' · 经典基础版</small></footer></div>'
   app.querySelector('.table-scroll').scrollTop = scrollTop
   if (tableChoice?.type === 'cell' && seat === s.active)
     app
@@ -178,7 +176,7 @@ function setState(next, old = s) {
     p.used[selected]
   )
     selected = p.used[0] ? 1 : 0
-  if (g.humans > 1 && human() && (!old || old.active !== s.active))
+  if (g.count === 2 || (g.humans > 1 && human() && (!old || old.active !== s.active)))
     seat = s.active
   if (seat >= g.count) seat = 0
 }
@@ -218,7 +216,7 @@ function schedule() {
   clearTimeout(timer)
   if (!s || s.finished || human() || busy || undoRoundOpen || g.waitForAI || dialog.open || document.hidden)
     return
-  timer = setTimeout(ai, 550)
+  timer = setTimeout(ai, 2300)
 }
 document.addEventListener('visibilitychange', schedule)
 let aiPaused = false
@@ -303,14 +301,17 @@ function finishAction(previous, index) {
         : seatName(previous.active, g) + ' · '
     toast(who + action.label)
   }
-  if (s.finished && !dialog.open) result()
+  const showFinalAfterMotion = s.finished && visible && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (s.finished && !dialog.open && !showFinalAfterMotion) result()
   if (visible) {
-    const clearPieces = s.finished
-      ? null
-      : animatePieces(app, before, previous, s, action)
-    const clearResources = animateResources(app, previous, s, action)
-    if (!s.finished) animateTurn(previous, action)
+    const clearPieces = animatePieces(app, before, previous, s, action)
+    const clearResources = animateResources(app, previous, s)
+    animateTurn(previous, action)
+    const finalTimer = showFinalAfterMotion ? setTimeout(() => {
+      if (!dialog.open) result()
+    }, 2100) : null
     clearMotion = () => {
+      clearTimeout(finalTimer)
       clearPieces?.()
       clearResources?.()
     }
@@ -326,7 +327,7 @@ function animateTurn(previous, action) {
       .querySelector(`#depot-${s.white} [data-good="${suppliedGood}"]`)
       ?.classList.add('new-delivery')
   } else if (action.die >= 0) {
-    const rosterDie = `[data-cmd="seat:${previous.active}"] .seat-dice .die:nth-child(${action.die + 1})`
+    const rosterDie = `[data-player="${previous.active}"] .seat-dice .die:nth-child(${action.die + 1})`
     app.querySelector(rosterDie)?.classList.add('die-played')
     if (s.active === previous.active)
       app
@@ -335,7 +336,7 @@ function animateTurn(previous, action) {
   }
   if (s.active !== previous.active || newRound)
     app
-      .querySelector(`[data-cmd="seat:${s.active}"] .seat-shield`)
+      .querySelector(`[data-player="${s.active}"] .seat-shield`)
       ?.classList.add('turn-start')
   if (s.effect)
     app.querySelector('.turn .instruction')?.classList.add('bonus-revealed')
@@ -866,7 +867,10 @@ function newGame() {
             '</option>',
         )
         .join('') +
-      '</select></label>' +
+      '</select></label><label id="duel-version">双人困难搜索<select name="duelSearch">' +
+      '<option value="v3">V3 · 两轮搜索</option>' +
+      '<option value="v0.4">v0.4 · 四轮推演</option>' +
+      '<option value="v0.5">v0.5 · 候选复核</option></select></label>' +
       (s
         ? '<label>公国设置<select name="mapMode"><option value="standard">标准 · 一号公国</option><option value="custom">进阶 · 自选公国与城堡</option></select></label><div id="map-setup"></div>'
         : '') +
@@ -878,11 +882,19 @@ function newGame() {
       '</button></form>',
   )
   const form = document.querySelector('#new-form')
+  form.duelSearch.value = g?.duelSearch ?? 'v0.4'
   const mapConfig = Array.from({ length: 4 }, (_, i) => ({
     id: g?.maps?.[i] || 1,
-    castle: g?.castles?.[i] ?? -1,
+    castle: g?.autoStarts?.[i] ? -2 : g?.castles?.[i],
   }))
+  const hardDuel = () => +form.count.value === 2 && +form.level.value === 2
+  function startFor(m, seat) {
+    if (m.castle === -2 && +form.count.value !== 2) return -1
+    const auto = hardDuel() && ['v0.4', 'v0.5'].includes(form.duelSearch.value) && seat >= +form.humans.value
+    return m.castle ?? (auto ? -2 : -1)
+  }
   function setupMaps() {
+    form.querySelector('#duel-version').style.display = hardDuel() ? '' : 'none'
     if (!form.mapMode) return
     const area = form.querySelector('#map-setup')
     if (form.mapMode.value !== 'custom') {
@@ -893,6 +905,7 @@ function newGame() {
       .slice(0, +form.count.value)
       .map((m, seat) => {
         const cells = s.boards[m.id - 1]
+        const start = startFor(m, seat)
         const options = cells
           .flatMap((v, i) =>
             v[3] === 0
@@ -900,7 +913,7 @@ function newGame() {
                   '<option value="' +
                     i +
                     '" ' +
-                    (m.castle === i ? 'selected' : '') +
+                    (start === i ? 'selected' : '') +
                     '>第 ' +
                     (i + 1) +
                     ' 格 · ' +
@@ -931,7 +944,7 @@ function newGame() {
           '</select></label><div class="setup-map" aria-label="选择起始城堡">' +
           cells
             .map(([q, r, d, c], i) => {
-              const auto = m.castle === -1 && m.id === 1 && q === 0 && r === 0
+              const auto = start === -1 && m.id === 1 && q === 0 && r === 0
               return (
                 '<button type="button" title="第 ' +
                 (i + 1) +
@@ -952,13 +965,13 @@ function newGame() {
                 ' class="c' +
                 c +
                 ' ' +
-                (m.castle === i || auto ? 'selected' : '') +
+                (start === i || auto ? 'selected' : '') +
                 '" style="left:' +
                 (50 + (q + r / 2) * 14.2857) +
                 '%;top:' +
                 (50 + r * 13.63636) +
                 '%">' +
-                (m.castle === i || auto ? '★' : c === 0 ? d : '') +
+                (start === i || auto ? '★' : c === 0 ? d : '') +
                 '</button>'
               )
             })
@@ -968,6 +981,9 @@ function newGame() {
           '" data-field="castle"><option value="-1">' +
           (m.id === 1 ? '默认 · 中央城堡' : '随机城堡格') +
           '</option>' +
+          (+form.count.value === 2
+            ? `<option value="-2" ${start === -2 ? 'selected' : ''}>AI 模拟选址</option>`
+            : '') +
           options +
           '</select></label></div>'
         )
@@ -981,7 +997,7 @@ function newGame() {
       const { seat, field } = e.target.dataset
       if (field === 'id') {
         mapConfig[seat].id = +e.target.value
-        mapConfig[seat].castle = -1
+        mapConfig[seat].castle = undefined
       }
       if (field === 'castle') mapConfig[seat].castle = +e.target.value
       setupMaps()
@@ -1019,6 +1035,7 @@ function newGame() {
     setupMaps()
   }
   seatsSelect(+form.count.value)
+  form.level.onchange = form.duelSearch.onchange = setupMaps
   form.count.onchange = () => seatsSelect(+form.count.value)
   form.humans.onchange = () => {
     form.level.disabled = +form.humans.value === +form.count.value
@@ -1033,14 +1050,22 @@ function newGame() {
       humans: +form.humans.value,
       level: +form.level.value,
     }
+    if (hardDuel()) config.duelSearch = form.duelSearch.value
     if (form.mapMode?.value === 'custom') {
       config.maps = mapConfig.slice(0, config.count).map((m) => m.id)
-      config.castles = mapConfig.slice(0, config.count).map((m) => m.castle)
+      config.castles = mapConfig.slice(0, config.count).map(startFor)
     }
     busy = true
     form.querySelector('[type=submit]').disabled = true
     try {
       const next = await request(config)
+      if (config.castles?.includes(-2)) {
+        // Persist the actual sites so replay never reruns the opening search.
+        config.autoStarts = config.castles.map((cell) => cell === -2)
+        config.castles = config.castles.map((cell, i) =>
+          cell === -2 ? next.players[i].estate.findIndex(Boolean) : cell,
+        )
+      }
       g = config
       seat = 0
       selected = 0
@@ -1209,6 +1234,14 @@ document.addEventListener('click', (e) => {
       }
       stockAt(Number(x), e.detail === 0)
       break
+    case 'inspect-cell':
+    case 'inspect-storage': {
+      const owner = Number(x)
+      const p = s.players[owner]
+      const t = (cmd === 'inspect-cell' ? p.estate : p.storage)[Number(y)]
+      toast(t ? t.name + ' · ' + t.desc : seatName(owner, g) + '的领地 · 第 ' + (Number(y) + 1) + ' 格')
+      break
+    }
     case 'storage':
       stockAt(Number(x), e.detail === 0)
       break
@@ -1251,7 +1284,7 @@ function cancelChoice(keyboard) {
       slot >= 0
         ? `[data-cmd="storage:${slot}"]`
         : fromReserve
-          ? '#reserve-tray'
+          ? (g.count === 2 ? '#reserve-tray-' + s.active : '#reserve-tray')
           : '.turn .move:not(:disabled)'
     const source = origin && app.querySelector(`[data-cmd="${origin}"]`)
     const target = source || app.querySelector(back)

@@ -23,7 +23,7 @@
   inset: 0 auto auto 0;
   width: max-content;
   max-width: min(17rem, calc(100vw - 12px));
-  animation: resource-delta-rise 1.65s ease-out both;
+  animation: resource-delta-rise 2.1s ease-out both;
 }
 .resource-badges > span {
   padding: 2px 6px;
@@ -46,7 +46,7 @@
   display: flex;
   gap: 7px;
   margin-top: 4px;
-  animation: resource-delta-rise 1.65s ease-out both;
+  animation: resource-delta-rise 2.1s ease-out both;
 }
 @keyframes resource-delta-rise {
   0% {
