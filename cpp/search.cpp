@@ -10,6 +10,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <queue>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -19,31 +20,30 @@ namespace {
 
 constexpr double dieValue = 3.4;
 
-struct Estate {
-    std::array<bool, 37> open{};
+struct Estate : PlacementIndex {
+    using PlacementIndex::PlacementIndex;
+    CellMask partial = 0; // one head bit per started, incomplete region
     std::array<int, 37> regionFill{};
-    std::array<int, 37> cityBuildings{};
     std::array<int, 6> colorCount{};
     std::array<int, 9> buildings{};
     int species = 0;
+
+    void add(int cell, const Tile& t) {
+        ++colorCount[static_cast<int>(t.color)];
+        PlacementIndex::add(cell, t);
+        const int head = board.head[cell];
+        ++regionFill[head];
+        if (regionFill[head] == board.size[cell]) partial &= ~cellBit(head);
+        else partial |= cellBit(head);
+        if (t.color == Color::Building) ++buildings[t.kind];
+        if (t.color == Color::Pasture) species |= 1 << t.kind;
+    }
 };
 
 Estate inspect(const Player& p) {
-    Estate e;
-    const auto& adjacent = neighbors();
-    const auto& groups = regions(p.map);
-    for (int i = 0; i < 37; ++i) {
-        if (!p.estate[i]) continue;
-        const Tile& t = *p.estate[i];
-        ++e.colorCount[static_cast<int>(t.color)];
-        for (int n : adjacent[i]) e.open[n] = true;
-        for (int n : groups[i]) {
-            ++e.regionFill[n];
-            if (t.color == Color::Building) e.cityBuildings[n] |= 1 << t.kind;
-        }
-        if (t.color == Color::Building) ++e.buildings[t.kind];
-        if (t.color == Color::Pasture) e.species |= 1 << t.kind;
-    }
+    Estate e{boardIndex(p.map)};
+    for (int i = 0; i < 37; ++i)
+        if (p.estate[i]) e.add(i, *p.estate[i]);
     return e;
 }
 
@@ -53,14 +53,39 @@ int bitCount(int mask) {
     return count;
 }
 
-double regionValue(int filled, int size, int phase) {
+constexpr double regionValue(int filled, int size, int phase) {
     const int reward = size * (size + 1) / 2 + 2 * (6 - phase);
     if (filled == size) return reward;
     const double fraction = static_cast<double>(filled) / size;
     return 0.65 * reward * fraction * fraction;
 }
 
-int remainingDice(const State& s, int id) {
+struct RegionScore { double value, gain; };
+
+constexpr RegionScore regionScore(int filled, int size, int phase) {
+    const double value = regionValue(filled, size, phase);
+    return {value, filled == size ? 0 : regionValue(filled + 1, size, phase) - value};
+}
+
+// The largest connected region across the nine boards has eight cells.
+// Generate the table from the original formula, including the final step.
+constexpr int maxRegionSize = 8;
+constexpr auto regionScores = [] {
+    using FillScores = std::array<RegionScore, maxRegionSize + 1>;
+    std::array<std::array<FillScores, maxRegionSize + 1>, 6> result{};
+    for (int phase = 1; phase <= 5; ++phase)
+        for (int size = 1; size <= maxRegionSize; ++size)
+            for (int filled = 0; filled <= size; ++filled)
+                result[phase][size][filled] = regionScore(filled, size, phase);
+    return result;
+}();
+
+RegionScore lookupRegion(int filled, int size, int phase) {
+    if (size > maxRegionSize) return regionScore(filled, size, phase);
+    return regionScores[phase][size][filled];
+}
+
+int remainingDice(const PublicState& s, int id) {
     if (id == s.active) {
         const auto& used = s.players[id].used;
         return !used[0] + !used[1];
@@ -82,7 +107,7 @@ double knowledgeValue(const Player& p, const Estate& e, int id, double horizon) 
     return 3.5 * horizon;
 }
 
-double tileBenefit(const State& s, const Player& p, const Estate& e, const Tile& t, double horizon) {
+double tileBenefit(const PublicState& s, const Player& p, const Estate& e, const Tile& t, double horizon) {
     switch (t.color) {
     case Color::Castle: return 5.2;
     case Color::Ship: return 2 + 3 * horizon;
@@ -112,69 +137,186 @@ struct Destinations {
     int size = 0;
     const Destination* begin() const { return entries.data(); }
     const Destination* end() const { return begin() + size; }
+    Destination top;
+    void add(int cell, double value) {
+        if (!size || value > top.value) top = {cell, value};
+        entries[size++] = {cell, value};
+    }
 };
 
-void destinations(const State& s, const Player& p, const Estate& e, const Tile& t, double horizon,
-                  Destinations& options) {
-    options.entries[options.size++] = {-1, 0.65 * horizon};
-    const double benefit = tileBenefit(s, p, e, t, horizon);
-    const auto& cells = board(p.map);
-    const auto& groups = regions(p.map);
-    for (int i = 0; i < 37; ++i) {
-        if (!e.open[i] || p.estate[i] || cells[i].color != t.color) continue;
-        if (t.color == Color::Building && !p.knowledge[1] && (e.cityBuildings[i] & (1 << t.kind))) continue;
-        const int size = static_cast<int>(groups[i].size());
-        const int filled = e.regionFill[i];
-        const double gain = regionValue(filled + 1, size, s.phase) - regionValue(filled, size, s.phase);
-        double animals = 0;
-        if (t.color == Color::Pasture) {
-            for (int n : groups[i]) {
-                if (p.estate[n] && p.estate[n]->kind == t.kind)
-                    animals += p.estate[n]->count + (p.knowledge[7] ? 1 : 0);
-            }
-        }
-        options.entries[options.size++] = {i, 0.8 + 0.47 * (gain + benefit + animals)};
-    }
-}
+// Only v0.6 rollouts look one placement beyond the open cells. If scoring
+// an action crossed a phase boundary, the new market is not public yet.
+enum class Links { None, Storage, Visible };
 
-double stockValue(const State& s, const Player& p, const Estate& e, int diceLeft, double horizon) {
-    if (p.storage.empty()) return 0;
-    std::array<Destinations, 3> options;
-    for (std::size_t j = 0; j < p.storage.size(); ++j)
-        destinations(s, p, e, p.storage[j], horizon, options[j]);
-    if (p.storage.size() == 1) {
-        return std::max_element(options[0].begin(), options[0].end(), [](Destination a, Destination b) {
-            return a.value < b.value;
-        })->value;
-    }
-    auto conflict = [&](Destination a, Destination b, int first, int second) {
-        if (a.cell < 0 || b.cell < 0) return false;
-        if (a.cell == b.cell) return true;
-        const Tile& t = p.storage[first];
-        return !p.knowledge[1] && t.color == Color::Building && p.storage[second].color == Color::Building &&
-               t.kind == p.storage[second].kind && regions(p.map)[a.cell].front() == regions(p.map)[b.cell].front();
-    };
-    double best = 0;
-    for (const auto& a : options[0]) {
-        for (const auto& b : options[1]) {
-            if (conflict(a, b, 0, 1)) continue;
-            if (p.storage.size() == 2) {
-                const double second = diceLeft >= 2 ? std::min(a.value, b.value) : 0;
-                best = std::max(best, std::max(a.value, b.value) + 0.70 * second);
-                continue;
-            }
-            for (const auto& c : options[2]) {
-                if (conflict(c, a, 2, 0) || conflict(c, b, 2, 1)) continue;
-                std::array<double, 3> values{a.value, b.value, c.value};
-                std::sort(values.begin(), values.end(), std::greater<double>());
-                const double worth = values[0] + (diceLeft >= 2 ? 0.70 * values[1] : 0)
-                                               + (diceLeft >= 3 ? 0.45 * values[2] : 0);
-                best = std::max(best, worth);
+// Additional actions before the target can be placed: build from storage,
+// or first acquire a visible connector. This is a cost estimate, not a roll
+// prediction. The target itself cannot be a connector: it has no open site.
+int connectorCost(const PublicState& s, const Player& p, const Estate& e, int target, Links links) {
+    int best = 0;
+    for (int i : neighbors()[target]) {
+        if (!(e.open & cellBit(i))) continue;
+        auto usable = [&](const Tile& t) { return e.allowed(p, t) & cellBit(i); };
+        if (std::any_of(p.storage.begin(), p.storage.end(), usable)) return 1;
+        if (links != Links::Visible || best) continue;
+        for (int d = 0; d < 7; ++d) {
+            if (d == 6 && (p.silver < 2 || (s.bought && s.round == 5))) continue;
+            if (std::any_of(s.depots[d].begin(), s.depots[d].end(), usable)) {
+                best = 2;
+                break;
             }
         }
     }
     return best;
 }
+
+void destinations(const PublicState& s, const Player& p, const Estate& e, const Tile& t, double horizon,
+                  Destinations& options, Links links = Links::None) {
+    options.add(-1, 0.65 * horizon);
+    const double benefit = tileBenefit(s, p, e, t, horizon);
+    auto siteValue = [&](int i) {
+        const int size = e.board.size[i];
+        const int filled = e.regionFill[e.board.head[i]];
+        const double gain = lookupRegion(filled, size, s.phase).gain;
+        double animals = 0;
+        if (t.color == Color::Pasture) {
+            for (int n : regions(p.map)[i]) {
+                if (p.estate[n] && p.estate[n]->kind == t.kind)
+                    animals += p.estate[n]->count + (p.knowledge[7] ? 1 : 0);
+            }
+        }
+        return 0.8 + 0.47 * (gain + benefit + animals);
+    };
+    const CellMask sites = e.allowed(p, t);
+    for (CellMask mask = sites & e.open; mask; mask &= mask - 1) {
+        const int i = firstCell(mask);
+        options.add(i, siteValue(i));
+    }
+    if (links == Links::None || options.size != 1) return;
+    for (CellMask mask = sites & ~e.occupied; mask; mask &= mask - 1) {
+        const int i = firstCell(mask);
+        const int cost = connectorCost(s, p, e, i, links);
+        if (!cost) continue;
+        // Discount the usual take-and-place pair by the extra actions. Retain
+        // the target cell so two reserves cannot claim the same future site.
+        const double delayed = siteValue(i) * 2.0 / (2 + cost);
+        if (delayed > options.entries[0].value)
+            options.add(i, delayed);
+    }
+}
+
+using StockSites = std::array<const Destinations*, 3>;
+
+double bestStock(const Player& p, const Estate& e, int diceLeft, const StockSites& options) {
+    const auto firstChoice = options[0]->top;
+    if (p.storage.size() == 1) return firstChoice.value;
+    auto conflict = [&](Destination a, Destination b, int first, int second) {
+        if (a.cell < 0 || b.cell < 0) return false;
+        if (a.cell == b.cell) return true;
+        const Tile& t = p.storage[first];
+        return !p.knowledge[1] && t.color == Color::Building && p.storage[second].color == Color::Building &&
+               t.kind == p.storage[second].kind && e.board.head[a.cell] == e.board.head[b.cell];
+    };
+    // Retain both expressions even though a two-tile stock is equivalent
+    // to adding a zero third tile mathematically. Rounding can differ.
+    auto pairValue = [&](double a, double b) {
+        return std::max(a, b) + 0.70 * (diceLeft >= 2 ? std::min(a, b) : 0);
+    };
+    auto tripleValue = [&](double a, double b, double c) {
+        if (a < b) std::swap(a, b);
+        if (b < c) std::swap(b, c);
+        if (a < b) std::swap(a, b);
+        return a + (diceLeft >= 2 ? 0.70 * b : 0) + (diceLeft >= 3 ? 0.45 * c : 0);
+    };
+    // The weighted score is monotone in every tile's value. Only search
+    // combinations when the independent best sites cannot coexist.
+    const auto secondChoice = options[1]->top;
+    if (!conflict(firstChoice, secondChoice, 0, 1)) {
+        if (p.storage.size() == 2) return pairValue(firstChoice.value, secondChoice.value);
+        const auto thirdChoice = options[2]->top;
+        if (!conflict(thirdChoice, firstChoice, 2, 0) && !conflict(thirdChoice, secondChoice, 2, 1))
+            return tripleValue(firstChoice.value, secondChoice.value, thirdChoice.value);
+    }
+    // For a conflicting pair, at least one tile has to leave the
+    // shared cell (or city). Keep the other at its best. A third tile
+    // of another color can never conflict with either choice.
+    auto pair = [&](int i, int j, double third) {
+        auto score = [&](int fixed, int other) {
+            const auto site = options[fixed]->top;
+            double alternative = 0;
+            for (const auto& d : *options[other])
+                if (d.value > alternative && !conflict(d, site, other, fixed))
+                    alternative = d.value;
+            return p.storage.size() == 2 ? pairValue(site.value, alternative)
+                                         : tripleValue(site.value, alternative, third);
+        };
+        return std::max(score(i, j), score(j, i));
+    };
+    if (p.storage.size() == 2) return pair(0, 1, 0);
+    if (p.storage[0].color != p.storage[1].color) {
+        if (p.storage[0].color == p.storage[2].color) return pair(0, 2, secondChoice.value);
+        return pair(1, 2, firstChoice.value);
+    }
+    if (p.storage[0].color != p.storage[2].color) return pair(0, 1, options[2]->top.value);
+    // Three tiles of one color can all compete. Check every legal assignment.
+    double best = 0;
+    for (const auto& a : *options[0]) {
+        for (const auto& b : *options[1]) {
+            if (conflict(a, b, 0, 1)) continue;
+            for (const auto& c : *options[2]) {
+                if (conflict(c, a, 2, 0) || conflict(c, b, 2, 1)) continue;
+                best = std::max(best, tripleValue(a.value, b.value, c.value));
+            }
+        }
+    }
+    return best;
+}
+
+double stockValue(const PublicState& s, const Player& p, const Estate& e, int diceLeft, double horizon, Links links) {
+    if (p.storage.empty()) return 0;
+    if (diceLeft < 2) links = Links::None;
+    else if (links == Links::Visible && (diceLeft < 3 || (s.round == 5 && p.used[0] && p.used[1])))
+        links = Links::Storage;
+    std::array<Destinations, 3> options;
+    for (std::size_t j = 0; j < p.storage.size(); ++j)
+        destinations(s, p, e, p.storage[j], horizon, options[j], links);
+    return bestStock(p, e, diceLeft, {&options[0], &options[1], &options[2]});
+}
+
+// All acquisitions at a position produce the same storage size. Without
+// connectors only the remaining dice and Boarding House worker threshold
+// can change a retained tile's destinations. Keep the incoming tile separate
+// so all three discard choices can reuse it.
+struct AcquisitionSites {
+    std::array<Destinations, 3> retained;
+    Destinations incoming;
+    int dice = -1, depot = -1, tile = -1;
+    bool lowWorkers = false;
+
+    double evaluate(const PublicState& s, const Player& p, const Estate& e, const Action& a, int diceLeft, double horizon) {
+        if (dice != diceLeft || lowWorkers != (p.workers < 3)) {
+            dice = diceLeft;
+            lowWorkers = p.workers < 3;
+            for (auto& sites : retained) sites.size = 0;
+            depot = -1;
+        }
+        const std::size_t added = a.discard < 0 ? p.storage.size() - 1 : a.discard;
+        if (depot != a.depot || tile != a.tile) {
+            depot = a.depot;
+            tile = a.tile;
+            incoming.size = 0;
+            destinations(s, p, e, p.storage[added], horizon, incoming);
+        }
+        StockSites sites{};
+        for (std::size_t j = 0; j < p.storage.size(); ++j) {
+            if (j == added) sites[j] = &incoming;
+            else {
+                if (!retained[j].size) destinations(s, p, e, p.storage[j], horizon, retained[j]);
+                sites[j] = &retained[j];
+            }
+        }
+        return bestStock(p, e, diceLeft, sites);
+    }
+};
 
 double effectValue(Effect effect) {
     switch (effect) {
@@ -187,40 +329,71 @@ double effectValue(Effect effect) {
     }
 }
 
+// Keep stock between the same two terms even when reusing a partial score.
+// Moving it past the built-tile bonus can change floating-point tie breaks.
+struct EstateScore {
+    int diceLeft;
+    double horizon, beforeStock, builtBonus;
+
+    double withStock(const PublicState& s, int id, const Estate& e, Links links) const {
+        double v = beforeStock;
+        if (diceLeft > 0 || (id == s.active && (s.effect == Effect::Castle || s.effect == Effect::CityHall)))
+            v += stockValue(s, s.players[id], e, diceLeft, horizon, links);
+        return v + builtBonus;
+    }
+};
+
+// Discount by remaining dice (capped at three), player count and goods
+// of the same type. Zero goods always contribute zero.
+constexpr auto goodsValues = [] {
+    using Quantities = std::array<double, goodsPerType + 1>;
+    std::array<std::array<Quantities, 3>, 4> table{};
+    for (int dice = 0; dice <= 3; ++dice)
+        for (int players = 2; players <= 4; ++players)
+            for (int n = 1; n <= goodsPerType; ++n)
+                table[dice][players - 2][n] = ((n - 1) * 0.75 + 0.25) * (players - 1) * (dice / 3.0);
+    return table;
+}();
+
 // Remaining dice put a free purchase, a mandatory bonus choice and a die action
 // on the same scale. This also keeps comparisons consistent across round changes.
-double estateValue(const State& s, int id, const Estate& e) {
+EstateScore scoreWithoutStock(const PublicState& s, int id, const Estate& e) {
     const Player& p = s.players[id];
     const int roundsLeft = 5 * (5 - s.phase) + 5 - s.round;
     const int diceLeft = roundsLeft * 2 + remainingDice(s, id);
     const double horizon = (diceLeft + 1) / 51.0;
-    double v = p.score + endPoints(p).total() + diceLeft * dieValue;
+    double v = p.score + endPoints(p, e.buildings, bitCount(e.species)).total() + diceLeft * dieValue;
     v += std::min(p.workers, 3) * (0.9 * std::min(1.0, diceLeft / 3.0));
     v += std::min(p.silver, 4) * (0.55 * std::min(1.0, diceLeft / 3.0));
     v += e.colorCount[static_cast<int>(Color::Mine)] * (6 - s.phase) * (p.knowledge[2] ? 2.1 : 1.35);
     for (int k = 1; k <= 14; ++k)
         if (p.knowledge[k]) v += knowledgeValue(p, e, k, horizon);
-    const auto& groups = regions(p.map);
-    for (int i = 0; i < 37; ++i) {
-        const auto& region = groups[i];
-        const int size = static_cast<int>(region.size());
-        // regions() starts each component at the lowest numbered cell.
-        if (i == region.front() && e.regionFill[i] && e.regionFill[i] != size)
-            v += regionValue(e.regionFill[i], size, s.phase) * std::min(1.0, diceLeft / 4.0);
-        if (e.open[i] && !p.estate[i]) v += 0.20 * horizon;
+    // Merge in cell order. A region's head can itself be open, in which
+    // case the region comes first. Keep each addition for stable ties.
+    CellMask open = e.open;
+    for (CellMask mask = e.partial;; mask &= mask - 1) {
+        // With no heads left, unsigned 0 - 1 includes all remaining sites.
+        const CellMask headBit = mask & -mask;
+        const CellMask earlier = open & (headBit - 1);
+        open ^= earlier;
+        for (CellMask cells = earlier; cells; cells &= cells - 1) v += 0.20 * horizon;
+        if (!mask) break;
+        const int i = firstCell(mask);
+        v += lookupRegion(e.regionFill[i], e.board.size[i], s.phase).value * std::min(1.0, diceLeft / 4.0);
     }
-    for (int n : p.goods)
-        v += (n == 0 ? 0.0 : ((n - 1) * 0.75 + 0.25) * (s.players.size() - 1) * std::min(1.0, diceLeft / 3.0));
+    const auto& goods = goodsValues[std::min(diceLeft, 3)][s.players.size() - 2];
+    for (int n : p.goods) v += goods[n];
     v += p.ships * 0.45 * horizon;
     if (s.active == id) v += effectValue(s.effect);
-    const bool canBuild = diceLeft > 0 || (id == s.active && (s.effect == Effect::Castle || s.effect == Effect::CityHall));
-    if (canBuild) v += stockValue(s, p, e, diceLeft, horizon);
     const int built = std::accumulate(e.colorCount.begin(), e.colorCount.end(), 0);
-    v += 1.25 * built * std::min(1.0, diceLeft / 8.0);
-    return v;
+    return {diceLeft, horizon, v, 1.25 * built * std::min(1.0, diceLeft / 8.0)};
 }
 
-double value(const State& s, int id) {
+double estateValue(const PublicState& s, int id, const Estate& e, Links links = Links::None) {
+    return scoreWithoutStock(s, id, e).withStock(s, id, e, links);
+}
+
+double value(const PublicState& s, int id) {
     if (!s.finished) return estateValue(s, id, inspect(s.players[id]));
     const auto places = ranking(s);
     return s.players[id].score - 0.01 * (std::find(places.begin(), places.end(), id) - places.begin());
@@ -274,52 +447,122 @@ State sampledWorld(State s, std::uint32_t seed) {
 struct Candidate { int index; double score; };
 
 // A normal turn change leaves the actor's total remaining dice unchanged:
-// zero this round plus two next round becomes two this round. estateValue
-// needs neither the new dice faces nor the market, so stop before rolling.
+// zero this round plus two next round becomes two this round. No new dice
+// faces are needed, so stop before rolling.
 template<class Emit>
-void scoreActions(const State& s, const std::vector<Action>& actions, Emit emit) {
+void scoreActions(const PublicState& s, const std::vector<Action>& actions, PublicState& next,
+                  const Estate& estate, Emit emit, Links links = Links::None, bool uniqueDice = false) {
     const Player& actor = s.players[s.active];
     if (s.round == 5 && s.turnIndex + 1 == static_cast<int>(s.players.size()) &&
         (actor.used[0] || actor.used[1])) {
-        // Phase income and final scoring require the full transition. Keep
-        // any replenishment independent of the rollout's hidden supply.
-        const State world = s.phase == 5 ? s : sampledWorld(s, publicSeed(s));
-        State next;
+        // Include phase income and settlement, but stop before revealing
+        // the next market and dice. This score reads neither of them.
         for (int i = 0; i < static_cast<int>(actions.size()); ++i) {
-            next = world;
-            apply(next, actions[i]);
-            emit(i, value(next, s.active));
+            next = s;
+            applyBeforeReveal(next, actions[i]);
+            const auto visible = next.phase != s.phase && links == Links::Visible ? Links::Storage : links;
+            if (next.finished) emit(i, value(next, s.active));
+            else if (actions[i].kind == Kind::Place) {
+                Estate placed = estate;
+                placed.add(actions[i].cell, actor.storage[actions[i].tile]);
+                emit(i, estateValue(next, s.active, placed, visible));
+            } else emit(i, estateValue(next, s.active, estate, visible));
         }
         return;
     }
 
-    State next = s;
-    const Estate estate = inspect(actor);
-    for (int i = 0; i < static_cast<int>(actions.size()); ++i) {
-        const Action& a = actions[i];
-        applyActionEffects(next, a);
-        emit(i, a.kind == Kind::Place ? value(next, s.active) : estateValue(next, s.active, estate));
-
-        // Restore the fields touched by applyActionEffects. Reuse the storage
-        // and depot allocations without copying other players, supply or RNG.
+    if (links == Links::None) {
+        // The one-step evaluator only needs the acting player and the public
+        // fields used by deterministic actions. Take/Buy read the live offer
+        // directly. No candidate here reveals a market or advances the turn.
+        next.active = s.active;
+        next.players.resize(s.players.size());
         next.players[s.active] = actor;
+        next.phase = s.phase;
+        next.round = s.round;
         next.effect = s.effect;
         next.bought = s.bought;
-        if (a.kind == Kind::Take || a.kind == Kind::Buy) next.depots[a.depot] = s.depots[a.depot];
-        if (a.kind == Kind::Collect) next.depotGoods = s.depotGoods;
-        if (a.kind == Kind::Place) {
-            next.bonusClaims = s.bonusClaims;
-            next.trackClock = s.trackClock;
+        next.finished = false;
+        next.bonusClaims = s.bonusClaims;
+        next.trackClock = s.trackClock;
+        if (s.effect == Effect::Ship) next.depotGoods = s.depotGoods;
+    } else next = s;
+    // Full move lists generate die 0 first. Keep all indices when scoring
+    // caller-supplied subsets, which can contain only the second die.
+    const bool doubles = uniqueDice && !actor.used[0] && !actor.used[1] && actor.dice[0] == actor.dice[1];
+    // In this position, takes with the same worker cost spend the same
+    // number of dice. Buys spend silver instead. Only stock evaluation
+    // depends on the particular tile, discard and remaining market.
+    std::array<std::optional<EstateScore>, 4> takes; // circular die distance 0..3
+    std::optional<EstateScore> buy;
+    AcquisitionSites sites;
+    for (int i = 0; i < static_cast<int>(actions.size()); ++i) {
+        const Action& a = actions[i];
+        if (doubles && a.die == 1) continue;
+        auto& current = next.players[s.active];
+        if (a.kind == Kind::Take || a.kind == Kind::Buy) {
+            auto& base = a.kind == Kind::Buy ? buy : takes[a.workers];
+            if (links == Links::None)
+                receiveTile(next, a, s.depots[a.depot][a.tile]);
+            else
+                applyActionEffects(next, a);
+            if (!base) base = scoreWithoutStock(next, s.active, estate);
+            if (links == Links::None && base->diceLeft > 0) {
+                const double stock = sites.evaluate(next, current, estate, a, base->diceLeft, base->horizon);
+                emit(i, base->beforeStock + stock + base->builtBonus);
+            } else emit(i, base->withStock(next, s.active, estate, links));
+            if (links != Links::None) next.depots[a.depot] = s.depots[a.depot];
+            next.bought = s.bought;
+            if (a.discard >= 0) current.storage[a.discard] = actor.storage[a.discard];
+            else current.storage.pop_back();
+        } else {
+            applyActionEffects(next, a);
+            if (a.kind == Kind::Place) {
+                Estate placed = estate;
+                placed.add(a.cell, actor.storage[a.tile]);
+                emit(i, estateValue(next, s.active, placed, links));
+                next.bonusClaims = s.bonusClaims;
+                next.trackClock = s.trackClock;
+                current = actor;
+            } else {
+                emit(i, estateValue(next, s.active, estate, links));
+                if (a.kind == Kind::Collect) {
+                    next.depotGoods = s.depotGoods;
+                    current.goods = actor.goods;
+                } else if (a.kind == Kind::Sell) {
+                    current.score = actor.score;
+                    current.goods[a.good] = actor.goods[a.good];
+                    current.sold[a.good] = actor.sold[a.good];
+                }
+            }
         }
+        current.used = actor.used;
+        current.workers = actor.workers;
+        current.silver = actor.silver;
+        next.effect = s.effect;
     }
 }
 
-std::vector<Candidate> choices(const State& s, const std::vector<Action>& actions) {
+std::vector<Candidate> choices(const PublicState& s, const std::vector<Action>& actions, PublicState& scratch,
+                               bool uniqueDice = false) {
     std::vector<Candidate> result;
     result.reserve(actions.size());
-    scoreActions(s, actions, [&](int i, double score) { result.push_back({i, score}); });
+    scoreActions(s, actions, scratch, inspect(s.players[s.active]), [&](int i, double score) {
+        result.push_back({i, score});
+    }, Links::None, uniqueDice);
     std::stable_sort(result.begin(), result.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
     return result;
+}
+
+int greedyAction(const PublicState& state, const std::vector<Action>& legal, DuelSearch version, PublicState& scratch,
+                 const Estate& estate, bool uniqueDice = true) {
+    if (legal.size() == 1) return 0;
+    Candidate best{-1, -std::numeric_limits<double>::infinity()};
+    const bool reserves = version == DuelSearch::V0_6 && state.players.size() == 2;
+    scoreActions(state, legal, scratch, estate, [&](int i, double score) {
+        if (score > best.score) best = {i, score};
+    }, reserves ? Links::Visible : Links::None, uniqueDice);
+    return best.index;
 }
 
 bool interchangeable(const Action& a, const Action& b, const State& s) {
@@ -355,7 +598,7 @@ struct FinalRound {
     int root;
     int nodes = 0;
 
-    std::optional<int> solve(const State& s, int alpha, int beta, int* pick = nullptr) {
+    std::optional<int> solve(const PublicState& s, int alpha, int beta, int* pick = nullptr) {
         if ((nodes++ % 64 == 0) && Clock::now() >= deadline) return std::nullopt;
         if (s.finished) {
             const int diff = s.players[root].score - s.players[1 - root].score;
@@ -367,7 +610,7 @@ struct FinalRound {
         const bool doubles = !p.used[0] && !p.used[1] && p.dice[0] == p.dice[1];
         const bool maximize = s.active == root;
         int best = maximize ? std::numeric_limits<int>::min() : std::numeric_limits<int>::max();
-        State next = s;
+        PublicState next;
         // Try scoring moves first. Keep blocking moves even when they do not
         // score directly: taking the opponent's only tile can decide the game.
         for (Kind kind : {Kind::Place, Kind::Collect, Kind::Sell, Kind::End, Kind::Workers,
@@ -380,7 +623,7 @@ struct FinalRound {
                 if (kind == Kind::Buy && p.used[0] && p.used[1] && s.turnIndex == 1) continue;
                 if (kind == Kind::Take && s.turnIndex == 1 && (p.used[0] || p.used[1]) && a.die >= 0) continue;
                 next = s;
-                apply(next, a);
+                applyBeforeReveal(next, a); // no more reveals in the final round
                 const auto result = solve(next, alpha, beta);
                 if (!result) return std::nullopt;
                 if (maximize ? *result > best : *result < best) {
@@ -398,7 +641,7 @@ struct FinalRound {
 
 // Within one turn the opponent is unchanged. Compare public results, ignoring
 // the order of equivalent reserve slots and the order of the two actions.
-bool sameTurnPosition(const State& a, const State& b) {
+bool sameTurnPosition(const PublicState& a, const PublicState& b) {
     const auto& p = a.players[a.active];
     const auto& q = b.players[b.active];
     auto sameTile = [](const Tile& x, const Tile& y) {
@@ -418,63 +661,103 @@ bool sameTurnPosition(const State& a, const State& b) {
     return true;
 }
 
-double routeValue(const State& s, const Player& p, std::array<int, 6> supplyLeft);
-std::array<int, 6> remainingSupply(const State& s);
+double routeValue(const PublicState& s, const Player& p, const Estate& e, std::array<int, 6> supplyLeft);
+std::array<int, 6> remainingSupply(const State& world, const PublicState& position);
+
+enum class TurnPolicy { Basic, Routes, Reserves };
+
+struct TurnPlan {
+    std::vector<int> moves; // legal indices at successive public positions
+    double score;
+};
+
+// Per search, retain the allocations for both beam layers and scoring.
+// Only the live prefix of each layer belongs to the current turn.
+struct TurnPlanner {
+    struct Line { PublicState state; int first; std::vector<int> moves; };
+    struct Step { int parent, first, index; Action action; double score; };
+    std::vector<Line> lines, next;
+    std::vector<Step> steps;
+    std::vector<Action> follow;
+    PublicState scratch;
+
+    int plan(const State& s, const std::vector<Action>& legal, int width, TurnPolicy policy,
+             PublicState* beforeEnd = nullptr, std::vector<TurnPlan>* plans = nullptr);
+};
 
 // Keep the best partial lines at each depth. Apply only public effects so the
 // planning copy can always choose End (even if the real engine auto-ends).
 // Completed lines compete on their final value, regardless of chain length.
-int turnPlan(const State& s, const std::vector<Action>& legal, int width, State* beforeEnd = nullptr,
-             bool planRoutes = false) {
-    struct Line { State state; int first; };
-    struct Step { int parent, first; Action action; double score; };
-    std::vector<Line> lines, next;
-    lines.reserve(width);
-    next.reserve(width);
-    lines.push_back({s, -1});
-    std::vector<Step> steps;
+int TurnPlanner::plan(const State& s, const std::vector<Action>& legal, int width, TurnPolicy policy,
+                      PublicState* beforeEnd, std::vector<TurnPlan>* plans) {
+    lines.resize(width);
+    next.resize(width);
+    // Snapshot before writing the winning line back to the caller, which may pass &s.
+    lines[0].state = s;
+    lines[0].first = -1;
+    if (plans) {
+        lines[0].moves.clear();
+        plans->clear();
+    }
+    int count = 1;
     Candidate best{-1, -std::numeric_limits<double>::infinity()};
-    while (!lines.empty()) {
+    while (count) {
         steps.clear();
-        for (int j = 0; j < static_cast<int>(lines.size()); ++j) {
+        for (int j = 0; j < count; ++j) {
             const auto& line = lines[j];
             const auto& state = line.state;
             const auto& p = state.players[state.active];
-            const bool doubles = !p.used[0] && !p.used[1] && p.dice[0] == p.dice[1];
-            const auto follow = line.first < 0 ? std::vector<Action>{} : legalActions(state);
+            const Estate estate = inspect(p);
+            if (line.first >= 0) legalActions(state, follow, estate);
             const auto& moves = line.first < 0 ? legal : follow;
-            scoreActions(state, moves, [&](int i, double score) {
+            scoreActions(state, moves, scratch, estate, [&](int i, double score) {
                 const Action& move = moves[i];
-                if (doubles && move.die == 1) return;
                 const int first = line.first < 0 ? i : line.first;
                 if (move.kind == Kind::End) {
                     // Compare the routes opened by the whole chain, before
                     // revealing any future dice or market tiles.
-                    if (planRoutes && !(state.phase == 5 && state.round == 5))
-                        score += routeValue(state, p, remainingSupply(state));
+                    if (policy == TurnPolicy::Routes && !(state.phase == 5 && state.round == 5))
+                        score += routeValue(state, p, estate, remainingSupply(s, state));
                     if (score > best.score) {
                         best = {first, score};
                         if (beforeEnd) *beforeEnd = state;
                     }
+                    if (plans) {
+                        plans->push_back({line.moves, score});
+                        // The planner delays auto-end. Only record a real End
+                        // if it was selected explicitly (e.g. declined a buy).
+                        if (line.first < 0 || moves.size() > 1) plans->back().moves.push_back(i);
+                    }
                 } else {
-                    steps.push_back({j, first, move, score});
+                    steps.push_back({j, first, i, move, score});
                 }
-            });
+            }, policy == TurnPolicy::Reserves ? Links::Visible : Links::None, true);
         }
         std::stable_sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) {
             return a.score > b.score;
         });
-        next.clear();
+        count = 0;
         for (const Step& step : steps) {
-            State child = lines[step.parent].state;
-            applyActionEffects(child, step.action);
-            if (std::any_of(next.begin(), next.end(), [&](const Line& other) {
-                return sameTurnPosition(child, other.state);
+            auto& child = next[count];
+            child.state = lines[step.parent].state;
+            applyActionEffects(child.state, step.action);
+            if (std::any_of(next.begin(), next.begin() + count, [&](const Line& other) {
+                return sameTurnPosition(child.state, other.state);
             })) continue;
-            next.push_back({std::move(child), step.first});
-            if (static_cast<int>(next.size()) == width) break;
+            child.first = step.first;
+            if (plans) {
+                child.moves = lines[step.parent].moves;
+                child.moves.push_back(step.index);
+            }
+            if (++count == width) break;
         }
         lines.swap(next);
+    }
+    if (plans) {
+        std::stable_sort(plans->begin(), plans->end(), [](const TurnPlan& a, const TurnPlan& b) {
+            return a.score > b.score;
+        });
+        if (static_cast<int>(plans->size()) > width) plans->resize(width);
     }
     return best.index;
 }
@@ -513,6 +796,7 @@ struct Outcome {
     std::size_t child = 0; // tree index zero is reserved for the root
     int firstMove = -1;
     double firstTotal = 0;
+    std::vector<int> firstTurn;
 };
 
 struct Edge {
@@ -521,34 +805,83 @@ struct Edge {
     int visits = 0;
     double total = 0; // margin for the player making this decision
     std::map<Reveal, Outcome> outcomes;
+    std::vector<int> turn;
 
     Edge(const Action& action, int index) : action(action), legalIndex(index) {}
 };
 
 struct InformationSet {
     int visits = 0;
+    int tried = 0;
     std::vector<Edge> edges;
 };
 
-void expand(InformationSet& node, const State& s, const std::vector<Action>& legal) {
+// Progressively widen the chance outcomes of a single action. Each
+// draw has its own weight, even when two draws give the same public result.
+// Revisit the least used draw, breaking ties by age, never by its payoff.
+struct RevealPool {
+    struct Draw {
+        std::uint32_t seed;
+        int uses, last;
+        bool operator<(const Draw& other) const {
+            return std::tie(uses, last) > std::tie(other.uses, other.last);
+        }
+    };
+    std::priority_queue<Draw> draws;
+
+    std::optional<std::uint32_t> revisit(int visit, std::uint32_t fresh, bool focused) {
+        // In the deeper action tree every fourth visit gets an independent
+        // draw outside the pool, even on frequently visited paths.
+        if (focused) {
+            if (visit % 4 == 0) return std::nullopt;
+            visit -= visit / 4;
+        }
+        // Start with eight fresh draws. Grow towards ceil(sqrt(n) / 2)
+        // on pooled visits, retaining v0.7's ceil(sqrt(8n)) otherwise.
+        const std::uint64_t count = draws.size();
+        if (focused ? (count < 8 || 4 * count * count < static_cast<unsigned>(visit))
+                    : count * count < 8ULL * visit) {
+            draws.push({fresh, 1, visit});
+            return std::nullopt;
+        }
+        const auto draw = draws.top();
+        draws.pop();
+        draws.push({draw.seed, draw.uses + 1, visit});
+        return draw.seed;
+    }
+};
+
+void expand(InformationSet& node, const State& s, const std::vector<Action>& legal, PublicState& scratch) {
     if (legal.size() == 1) {
         node.edges.emplace_back(legal.front(), 0);
         return;
     }
-    const Player& p = s.players[s.active];
-    const bool equalDice = !p.used[0] && !p.used[1] && p.dice[0] == p.dice[1];
     node.edges.reserve(legal.size());
-    for (const Candidate& c : choices(s, legal)) {
-        const Action& a = legal[c.index];
-        if (equalDice && a.die == 1) continue;
-        node.edges.emplace_back(a, c.index);
+    for (const Candidate& c : choices(s, legal, scratch, true))
+        node.edges.emplace_back(legal[c.index], c.index);
+}
+
+// One edge per complete line. Do not conflate two plans with the same
+// first move. The earlier rollout may fall outside the wider beam.
+void expandTurns(InformationSet& node, const State& s, const std::vector<Action>& legal,
+                 TurnPlanner& planner, const std::vector<int>& prior = {}) {
+    std::vector<TurnPlan> plans;
+    planner.plan(s, legal, 6, TurnPolicy::Basic, nullptr, &plans);
+    if (!prior.empty() && std::none_of(plans.begin(), plans.end(),
+            [&](const TurnPlan& plan) { return plan.moves == prior; }))
+        plans.push_back({prior, 0});
+    node.edges.reserve(plans.size());
+    for (auto& plan : plans) {
+        const int first = plan.moves.front();
+        node.edges.emplace_back(legal[first], first);
+        node.edges.back().turn = std::move(plan.moves);
     }
 }
 
-Edge& selectEdge(InformationSet& node) {
+Edge& selectEdge(InformationSet& node, double widening = 1.5) {
     // Introduce further moves as evidence accumulates, including moves that
     // started below the heuristic shortlist.
-    const int limit = 2 + static_cast<int>(1.5 * std::sqrt(node.visits));
+    const int limit = 2 + static_cast<int>(widening * std::sqrt(node.visits));
     const int width = std::min(limit, static_cast<int>(node.edges.size()));
     const double exploration = 5.0 * std::sqrt(std::log1p(node.visits));
     Edge* best = &node.edges.front();
@@ -590,15 +923,12 @@ struct DuelOutlook {
     int depot = -1, tile = -1;
 };
 
-DuelOutlook outlook(const State& s, int id) {
+DuelOutlook outlook(const State& s, int id, const Estate& e) {
     const Player& p = s.players[id];
-    const Estate e = inspect(p);
-    const auto& cells = board(p.map);
     const int diceLeft = 2 * ((5 - s.phase) * 5 + 6 - s.round);
     const double horizon = (diceLeft + 1) / 51.0;
     std::array<int, 6> missing{};
-    for (int i = 0; i < 37; ++i)
-        if (!p.estate[i]) ++missing[static_cast<int>(cells[i].color)];
+    for (int c = 0; c < 6; ++c) missing[c] = e.board.colorSize[c] - e.colorCount[c];
 
     DuelOutlook result;
     // Only unclaimed points count. An opponent finishing first reduces the
@@ -673,9 +1003,9 @@ DuelOutlook outlook(const State& s, int id) {
     return result;
 }
 
-double strategicLead(const State& s) {
-    const auto first = outlook(s, s.active);
-    const auto second = outlook(s, 1 - s.active);
+double strategicLead(const State& s, const Estate& left, const Estate& right) {
+    const auto first = outlook(s, s.active, s.active == 0 ? left : right);
+    const auto second = outlook(s, 1 - s.active, s.active == 0 ? right : left);
     // Acting first is most valuable on a fresh market or when both players
     // can take and build the same high-value tile.
     const bool contested = first.depot >= 0 && first.depot == second.depot && first.tile == second.tile;
@@ -687,77 +1017,73 @@ double strategicLead(const State& s) {
 
 // Shortest expansion routes from the current estate. Only score a region
 // once, even if there are several ways to enter it. No map-specific priorities.
-double routeValue(const State& s, const Player& p, std::array<int, 6> supplyLeft) {
-    const auto& cells = board(p.map);
-    const auto& groups = regions(p.map);
-    const auto& adjacent = neighbors();
-    std::array<int, 37> distance{}, queue{};
-    int tail = 0;
-    for (int i = 0; i < 37; ++i) {
-        if (p.estate[i]) queue[tail++] = i;
-        else distance[i] = -1;
-    }
-    if (!tail) return 0;
-    for (int head = 0; head < tail; ++head) {
-        const int cell = queue[head];
-        for (int n : adjacent[cell]) {
-            if (distance[n] >= 0) continue;
-            distance[n] = distance[cell] + 1;
-            queue[tail++] = n;
-        }
-    }
+double routeValue(const PublicState& s, const Player& p, const Estate& e, std::array<int, 6> supplyLeft) {
+    if (!e.occupied) return 0;
     for (const auto& t : p.storage) ++supplyLeft[static_cast<int>(t.color)];
     const int rounds = 5 * (5 - s.phase) + 6 - s.round;
     double result = 0;
-    for (int i = 0; i < 37; ++i) {
-        const auto& group = groups[i];
-        if (i != group.front()) continue;
-        int missing = 0, nearest = 37;
-        for (int n : group) {
-            if (p.estate[n]) continue;
-            ++missing;
-            nearest = std::min(nearest, distance[n]);
-        }
+    for (const auto& group : e.board.groups) {
+        const int size = e.board.size[group.head];
+        const int filled = e.regionFill[group.head];
+        const int missing = size - filled;
         if (!missing) continue;
-        const int size = static_cast<int>(group.size());
+        // A started, incomplete connected region has an open cell. Otherwise
+        // the first radius touching the estate is its shortest entry route.
+        int nearest = 1;
+        for (CellMask layer : group.within) {
+            if (layer & e.occupied) break;
+            ++nearest;
+        }
         const int cost = nearest - 1 + missing;
         // One placement per round is a pace estimate, not a legality test.
         // Discount the partial credit already present in estateValue.
-        const double feasible = missing > supplyLeft[static_cast<int>(cells[i].color)]
+        const double feasible = missing > supplyLeft[static_cast<int>(group.color)]
             ? 0.0 : std::min(1.0, static_cast<double>(rounds) / cost);
-        const double partial = regionValue(size - missing, size, s.phase);
+        const double partial = lookupRegion(filled, size, s.phase).value;
         result -= (1 - feasible) * partial * std::min(1.0, rounds / 2.0);
-        const double gain = regionValue(size, size, s.phase) - partial;
+        const double gain = lookupRegion(size, size, s.phase).value - partial;
         result += feasible * 0.20 * gain / (cost * cost);
     }
     return result;
 }
 
-std::array<int, 6> remainingSupply(const State& s) {
+std::array<int, 6> remainingSupply(const State& world, const PublicState& position) {
     // An upper bound from the public inventory, independent of bag order.
     std::array<int, 6> available{};
-    for (const auto& depot : s.depots)
+    for (const auto& depot : position.depots)
         for (const auto& t : depot) ++available[static_cast<int>(t.color)];
-    if (s.phase < 5)
-        for (const auto& bag : s.bags)
+    if (position.phase < 5)
+        for (const auto& bag : world.bags)
             for (const auto& t : bag) ++available[static_cast<int>(t.color)];
     return available;
 }
 
-double projectedLead(const State& s) {
-    if (s.finished) return s.players[0].score - s.players[1].score;
-    const auto available = remainingSupply(s);
-    return value(s, 0) - value(s, 1) + strategicLead(s)
-        + routeValue(s, s.players[0], available) - routeValue(s, s.players[1], available);
+using DuelEstates = std::array<Estate, 2>;
+
+DuelEstates inspectDuel(const State& s) {
+    return {inspect(s.players[0]), inspect(s.players[1])};
 }
 
-// Both players act on visible offers and dice. Only apply() reveals the
-// next roll or replenishes the market in this sampled world.
-void playRounds(State& s, int rounds) {
+double projectedLead(const State& s, const DuelEstates& estates) {
+    if (s.finished) return s.players[0].score - s.players[1].score;
+    const auto available = remainingSupply(s, s);
+    const auto& left = estates[0];
+    const auto& right = estates[1];
+    return estateValue(s, 0, left) - estateValue(s, 1, right) + strategicLead(s, left, right)
+        + routeValue(s, s.players[0], left, available) - routeValue(s, s.players[1], right, available);
+}
+
+// This rollout only moves forward. A placement is the sole action that
+// changes the board, so the two indexes also serve the final evaluation.
+void playRounds(State& s, int rounds, DuelSearch version, PublicState& scratch, std::vector<Action>& moves,
+                DuelEstates& estates) {
     while (!s.finished && rounds > 0) {
         const int round = s.round;
-        const auto moves = legalActions(s);
-        apply(s, moves[heuristicFirstAction(s, moves)]);
+        auto& estate = estates[s.active];
+        legalActions(s, moves, estate);
+        const auto& a = moves[greedyAction(s, moves, version, scratch, estate)];
+        if (a.kind == Kind::Place) estate.add(a.cell, s.players[s.active].storage[a.tile]);
+        apply(s, a);
         if (s.round != round) --rounds;
     }
 }
@@ -789,12 +1115,28 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                          std::vector<int>* visits = nullptr, const std::vector<int>& priority = {},
                          int trialsPerMove = 0, RootTrialStats* stats = nullptr, RootPuct* puct = nullptr) {
     const bool duel = version != DuelSearch::V1;
+    const bool fullTurns = version == DuelSearch::V0_4 && budget.fullTurns;
+    const bool focused = version == DuelSearch::V0_4 && budget.deeperActions;
+    const bool deepActions = version == DuelSearch::V0_4 && (budget.deepActions || focused);
+    if ((fullTurns && deepActions) || (focused && budget.deepActions))
+        throw std::invalid_argument("incompatible tree options");
+    const auto horizon = version == DuelSearch::V0_4 ? budget.horizon : DuelHorizon::Default;
+    // Include the round in progress. Even a phase-ending action must be
+    // played before income or final scoring can enter the estimate.
+    const int totalRounds = horizon == DuelHorizon::Six ? 6 :
+                            horizon == DuelHorizon::PhaseEnd ? std::max(4, 6 - root.round) : 4;
+    const int treeLimit = horizon == DuelHorizon::Default && !deepActions ? 2 : totalRounds;
     // From round 22 onward the short search already reaches settlement.
     const bool paired = version == DuelSearch::V0_5 && (root.phase < 5 || root.round == 1);
+    const TurnPolicy rootPolicy = paired ? TurnPolicy::Routes : TurnPolicy::Basic;
+    const TurnPolicy rolloutPolicy = version == DuelSearch::V0_6 ? TurnPolicy::Reserves : rootPolicy;
     if (budget.maxSimulations <= 0 || budget.time.count() <= 0) return 0;
     canonicalizeSupply(root);
     std::deque<InformationSet> tree(1); // stable addresses for the visited edges
-    expand(tree.front(), root, legal);
+    TurnPlanner planner;
+    std::vector<Action> moves;
+    if (fullTurns) expandTurns(tree.front(), root, legal, planner);
+    else expand(tree.front(), root, legal, planner.scratch);
     auto& rootEdges = tree.front().edges;
     if (puct) {
         rootEdges.erase(std::remove_if(rootEdges.begin(), rootEdges.end(), [&](const Edge& e) {
@@ -802,8 +1144,8 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
         }), rootEdges.end());
         if (rootEdges.empty()) throw std::invalid_argument("missing represented PUCT move");
     }
-    if (duel) {
-        const int first = turnPlan(root, legal, 6, nullptr, paired);
+    if (duel && !fullTurns) {
+        const int first = planner.plan(root, legal, 6, rootPolicy);
         const auto it = std::find_if(rootEdges.begin(), rootEdges.end(),
                                      [&](const Edge& e) { return e.legalIndex == first; });
         if (it != rootEdges.end()) std::rotate(rootEdges.begin(), it, it + 1);
@@ -821,7 +1163,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
         trialsPerMove = std::min(8, budget.maxSimulations / (4 * nominated));
     }
     if (stats) stats->candidates = nominated;
-    if (tree.front().edges.size() == 1) {
+    if (!fullTurns && tree.front().edges.size() == 1) {
         int index = tree.front().edges.front().legalIndex;
         if (visits) (*visits)[index] = 1;
         return index;
@@ -830,50 +1172,150 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
         return puct->select(tree.front()).legalIndex;
     std::mt19937 random(seed);
     std::vector<std::uint32_t> worldSeeds;
+    const bool widen = version == DuelSearch::V0_7 || focused;
+    // Edges stay at fixed addresses after expansion. Only allocate a pool
+    // for actions that actually reach a public reveal inside the tree.
+    std::map<const Edge*, RevealPool> pools;
     State s;
     std::vector<std::pair<double*, int>> path;
+    std::vector<TurnPlan> rolloutPlans;
 
-    // Screen and compare with the same four-round evaluation.
+    // Both evaluation checkpoints use the same sampled continuation.
     auto simulate = [&](Edge* edge, std::uint32_t world) {
         InformationSet* node = &tree.front();
         s = root;
-        if (root.phase != 5 || root.round != 5) shuffleWorld(s, world);
+        if (!widen && (root.phase != 5 || root.round != 5)) shuffleWorld(s, world);
         path.clear();
-        int remaining = 2;
+        int completed = 0;
+        std::optional<double> shortLead;
+        int treeDepth = 0, nextRoundDepth = 0;
+        int treeTurns = 0, nextRoundTurns = 0;
+        unsigned compared = 0;
+        bool opponentInTree = false, opponentTurn = false;
         Outcome* deferred = nullptr;
-        for (int step = 0; step < 64; ++step) {
+        for (int step = 0; step < 32 * treeLimit; ++step) {
             const int actor = s.active, phase = s.phase, round = s.round;
             Action action;
             if (node) {
-                if (step != 0) edge = &selectEdge(*node);
+                if (step != 0) {
+                    // A new roll splits visits across many public outcomes.
+                    // Give the actions under each outcome more repeat visits.
+                    const double widening = focused && completed > 0 ? 0.25 : deepActions ? 0.5 : 1.5;
+                    edge = &selectEdge(*node, widening);
+                }
                 action = edge->action;
+                if (fullTurns) {
+                    // Reuse the regular transition for every action, including
+                    // optional purchases and mandatory chains. Only the last
+                    // action may change turns or reveal new information.
+                    for (std::size_t i = 1; i < edge->turn.size(); ++i) {
+                        apply(s, action);
+                        if (s.finished || s.active != actor || s.phase != phase || s.round != round)
+                            throw std::logic_error("turn plan crossed a turn boundary");
+                        legalActions(s, moves);
+                        action = moves.at(edge->turn[i]);
+                    }
+                }
                 ++node->visits;
                 ++edge->visits;
                 path.emplace_back(&edge->total, actor);
+                // A fresh reveal below can add a rollout to path for backup.
+                // Only explicit tree decisions count towards search depth.
+                if (stats) {
+                    // Count a real comparison only when returning to an
+                    // already sampled alternative after trying another one.
+                    if (completed == 1 && node->tried >= 2 && edge->visits > 1)
+                        compared |= 1u << actor;
+                    if (edge->visits == 1) ++node->tried;
+                    const int length = fullTurns ? static_cast<int>(edge->turn.size()) : 1;
+                    treeDepth += length;
+                    stats->branchingDecisions += node->edges.size() > 1;
+                    opponentInTree |= actor != root.active;
+                    if (phase != root.phase || round != root.round) {
+                        if (!nextRoundDepth) {
+                            if (node->edges.size() == 1) ++stats->nextRoundForced;
+                            else if (edge->visits == 1) ++stats->nextRoundNewMoves;
+                        }
+                        nextRoundDepth += length;
+                    }
+                }
             } else {
-                const auto moves = legalActions(s);
+                const Estate estate = inspect(s.players[s.active]);
+                legalActions(s, moves, estate);
                 int pick;
-                if (duel && freshTurn(s)) {
+                if (duel && completed < 2 && freshTurn(s)) {
                     // Continue from the chosen full line. End now advances the
                     // original sampled world, including any new public reveal.
-                    State complete;
-                    pick = turnPlan(s, moves, 2, &complete, paired);
-                    s = std::move(complete);
+                    const bool record = fullTurns && deferred;
+                    pick = planner.plan(s, moves, 2, rolloutPolicy, &s, record ? &rolloutPlans : nullptr);
+                    if (record) deferred->firstTurn = std::move(rolloutPlans.front().moves);
                     action = Action{Kind::End};
                 } else {
-                    pick = heuristicFirstAction(s, moves);
+                    pick = greedyAction(s, moves, version, planner.scratch, estate);
                     action = moves[pick];
+                    if (fullTurns && deferred) deferred->firstTurn.push_back(pick);
                 }
-                if (deferred) { deferred->firstMove = pick; deferred = nullptr; }
+                if (deferred && !fullTurns) { deferred->firstMove = pick; deferred = nullptr; }
             }
-            apply(s, action);
+            if ((widen && completed == 0) || (focused && node && completed + 1 < treeLimit)) {
+                if (applyBeforeReveal(s, action)) {
+                    // The first draw starts from canonical root supply. For a
+                    // later market, remove any ordering left by earlier draws
+                    // before reproducing this edge's public observation.
+                    const std::uint32_t fresh = completed == 0 ? world : s.rng();
+                    if (completed && s.round == 1) canonicalizeSupply(s);
+                    std::optional<std::uint32_t> replay;
+                    if (node && edge->visits > 1)
+                        replay = pools[edge].revisit(edge->visits - 1, fresh, focused);
+                    shuffleWorld(s, replay.value_or(fresh));
+                    revealRound(s);
+                    if (replay) {
+                        // Future rolls and remaining bags must not be locked
+                        // to the observation we just repeated.
+                        shuffleWorld(s, fresh);
+                        if (stats) {
+                            ++stats->reusedReveals;
+                            stats->firstReplays += completed == 0;
+                        }
+                    }
+                }
+            } else {
+                apply(s, action);
+            }
             // Count round boundaries in duel search so changing initiative can't
             // leave an opponent's two dice unplayed on just one branch.
             const bool roundEnded = s.phase != phase || s.round != round;
+            if (deepActions && node && roundEnded && !s.finished) {
+                // Fresh dice are interchangeable within a player's pair.
+                // Canonicalize the simulation itself before indexing the
+                // reveal so stored action indices always spend the right die.
+                for (auto& player : s.players)
+                    if (player.dice[0] > player.dice[1]) std::swap(player.dice[0], player.dice[1]);
+            }
+            const bool turnEnded = s.finished || roundEnded || s.active != actor;
+            if (turnEnded) {
+                deferred = nullptr;
+                if (stats && node) {
+                    ++treeTurns;
+                    opponentTurn |= actor != root.active;
+                    nextRoundTurns += phase != root.phase || round != root.round;
+                }
+            } else if (node && fullTurns) {
+                throw std::logic_error("incomplete turn plan");
+            }
             const bool boundary = duel ? roundEnded : (actor == root.active && (s.active != actor || roundEnded));
-            if (s.finished || (boundary && --remaining == 0)) break;
+            if (stats && node && phase == root.phase && (s.finished || s.phase != phase))
+                ++stats->treePhaseEnds;
+            if (s.finished) break;
+            if (boundary) {
+                if (++completed == treeLimit) break;
+                if (completed == 2) shortLead = projectedLead(s, inspectDuel(s));
+            }
 
             if (!node || edge->visits == 1) {
+                // Once outside the tree, use exactly the original greedy
+                // continuation from round three, including partial turns.
+                if (completed >= 2 && !deferred) break;
                 node = nullptr;
                 continue;
             }
@@ -891,37 +1333,62 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
             if (!outcome.child) {
                 outcome.child = tree.size();
                 auto& child = tree.emplace_back();
-                expand(child, s, legalActions(s));
+                legalActions(s, moves);
+                if (fullTurns) expandTurns(child, s, moves, planner, outcome.firstTurn);
+                else expand(child, s, moves, planner.scratch);
                 if (!fresh) {
                     const auto first = std::find_if(child.edges.begin(), child.edges.end(),
-                        [&](const Edge& e) { return e.legalIndex == outcome.firstMove; });
+                        [&](const Edge& e) { return fullTurns ? e.turn == outcome.firstTurn
+                                                             : e.legalIndex == outcome.firstMove; });
                     if (first == child.edges.end()) throw std::logic_error("missing first rollout move");
                     child.visits = first->visits = 1;
+                    child.tried = 1;
                     first->total = outcome.firstTotal;
+                    outcome.firstTurn.clear();
                 }
             }
             node = &tree[outcome.child];
+            if (stats && boundary && completed == 2) ++stats->thirdRoundPaths;
         }
         std::array<double, 4> margins;
-        if ((version == DuelSearch::V0_4 || version == DuelSearch::V0_5) && !s.finished) {
+        const bool projected = version == DuelSearch::V0_4 || version == DuelSearch::V0_5 ||
+                               version == DuelSearch::V0_6 || widen;
+        if (projected && (!s.finished || shortLead)) {
             // Keep a short estimate to limit noise from future rolls. If a
             // continuation reaches settlement, use the exact score instead.
-            const double near = projectedLead(s);
-            playRounds(s, 2);
-            const double far = projectedLead(s);
+            auto estates = inspectDuel(s);
+            const double near = shortLead ? *shortLead : projectedLead(s, estates);
+            playRounds(s, totalRounds - completed, version, planner.scratch, moves, estates);
+            const double far = projectedLead(s, estates);
             const double lead = s.finished ? far : (near + far) * 0.5;
             margins = {lead, -lead, 0, 0};
         } else {
             margins = leafMargins(s, learnedValue);
         }
         if (version == DuelSearch::V3 && !s.finished) {
-            const double lead = strategicLead(s);
+            const double lead = strategicLead(s, inspect(s.players[0]), inspect(s.players[1]));
             margins[0] += lead;
             margins[1] -= lead;
         }
         if (puct) puct->total += margins[root.active];
         for (auto [total, actor] : path) *total += margins[actor];
-        if (stats) stats->simulations = tree.front().visits;
+        if (stats) {
+            stats->simulations = tree.front().visits;
+            stats->treeActions += treeDepth;
+            stats->maxTreeDepth = std::max(stats->maxTreeDepth, treeDepth);
+            stats->opponentPaths += opponentInTree;
+            stats->nextRoundPaths += nextRoundDepth > 0;
+            stats->simulatedPhaseEnds += s.finished || s.phase != root.phase;
+            stats->opponentTurnPaths += opponentTurn;
+            stats->nextRoundCompared += nextRoundTurns >= 2 && compared == 3;
+            auto countDepth = [](std::vector<int>& counts, int depth) {
+                if (depth >= static_cast<int>(counts.size())) counts.resize(depth + 1);
+                ++counts[depth];
+            };
+            countDepth(stats->nextRoundDepthCounts, nextRoundDepth);
+            countDepth(stats->turnDepthCounts, treeTurns);
+            countDepth(stats->nextRoundTurnDepthCounts, nextRoundTurns);
+        }
         return margins[root.active];
     };
 
@@ -945,7 +1412,13 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
     auto less = [](const Edge& a, const Edge& b) {
         return std::tie(a.visits, a.total) < std::tie(b.visits, b.total);
     };
-    const int first = std::max_element(rootEdges.begin(), rootEdges.end(), less)->legalIndex;
+    const auto winner = std::max_element(rootEdges.begin(), rootEdges.end(), less);
+    if (stats) {
+        stats->rootMoves = static_cast<int>(rootEdges.size());
+        stats->rootVisited = node.tried;
+    }
+    const int first = winner->legalIndex;
+    if (stats && fullTurns) stats->turnPlan = winner->turn;
     if (stats) stats->shortChoice = first;
     if (visits) for (const auto& e : rootEdges) (*visits)[e.legalIndex] = e.visits;
     if (!paired || node.visits >= budget.maxSimulations || Clock::now() >= deadline) return first;
@@ -980,48 +1453,20 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
 
 } // namespace
 
-int searchStartingCastle(int map) {
-    const auto& cells = board(map);
-    std::vector<int> starts;
-    for (int i = 0; i < 37; ++i)
-        if (cells[i].color == Color::Castle) starts.push_back(i);
-    std::vector<int> totals(starts.size());
-    // No access to the live seed, opening roll or supply. Use common draws
-    // for every candidate and swap seats against the same reference start.
-    std::mt19937 samples(0x64756368u);
-    for (int trial = 0; trial < 64; ++trial) {
-        const auto seed = samples();
-        const int other = starts[trial % starts.size()];
-        for (int seat : {0, 1}) {
-            for (std::size_t i = 0; i < starts.size(); ++i) {
-                if (starts[i] == other) continue; // Identical starts cancel on the seat swap.
-                std::vector<int> castles(2, other);
-                castles[seat] = starts[i];
-                auto game = newGame(2, seed, {map, map}, castles);
-                playRounds(game, 25);
-                totals[i] += game.players[seat].score - game.players[1 - seat].score;
-            }
-        }
-    }
-    return starts[std::max_element(totals.begin(), totals.end()) - totals.begin()];
-}
-
 State publicSearchWorld(const State& state, unsigned sample) {
     return sampledWorld(state, publicSeed(state) ^ (0x9e3779b9u * (sample+1)));
 }
 
-int heuristicFirstAction(const State& state, const std::vector<Action>& legal) {
+int heuristicFirstAction(const State& state, const std::vector<Action>& legal, DuelSearch version) {
     if (legal.size() == 1) return 0;
-    Candidate best{-1, -std::numeric_limits<double>::infinity()};
-    scoreActions(state, legal, [&](int i, double score) {
-        if (score > best.score) best = {i, score};
-    });
-    return best.index;
+    PublicState scratch;
+    return greedyAction(state, legal, version, scratch, inspect(state.players[state.active]), false);
 }
 
 std::vector<int> heuristicActionOrder(const State& state, const std::vector<Action>& legal) {
     std::vector<int> order;
-    for (const auto& candidate : choices(state, legal)) order.push_back(candidate.index);
+    PublicState scratch;
+    for (const auto& candidate : choices(state, legal, scratch)) order.push_back(candidate.index);
     return order;
 }
 
@@ -1087,7 +1532,8 @@ int choose_action(const State& state, int difficulty, MctsBudget budget, DuelSea
                                     nullptr, {}, 0, stats);
     }
     const State world = sampledWorld(state, seed);
-    const auto ordered = choices(world, legal);
+    PublicState scratch;
+    const auto ordered = choices(world, legal, scratch);
     if (difficulty <= 0) {
         // Casual still builds toward objectives, with noise between nearby moves.
         std::mt19937 rng(seed);

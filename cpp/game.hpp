@@ -13,6 +13,39 @@ namespace burgundy {
 enum class Kind { Take, Place, Sell, Workers, Buy, Collect, Skip, End };
 enum class Effect { None, Castle, Warehouse, Workshop, Church, Market, CityHall, Ship };
 
+constexpr int goodsPerType = 7;
+
+// Static geometry shared by move generation and evaluation. The least
+// significant set bit is the first matching cell in normal board order.
+using CellMask = std::uint64_t;
+constexpr CellMask cellBit(int i) { return CellMask{1} << i; }
+
+struct BoardIndex {
+    struct Region {
+        int head;
+        Color color;
+        // The radius-three board has diameter six. Include the region
+        // itself so a partially filled region is always one step away.
+        std::array<CellMask, 6> within;
+    };
+    std::array<CellMask, 6> colors{};
+    std::array<int, 6> colorSize{};
+    std::array<CellMask, 37> adjacent{}, region{};
+    std::array<int, 37> head{}, size{};
+    std::vector<Region> groups; // in board order, once per region
+};
+
+const BoardIndex& boardIndex(int map);
+inline int firstCell(CellMask mask) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctzll(mask);
+#else
+    int i = 0;
+    while (!(mask & cellBit(i))) ++i;
+    return i;
+#endif
+}
+
 struct Action {
     Kind kind = Kind::End;
     int die = -1;      // 0 or 1; -1 for an extra action, purchase or turn end
@@ -43,7 +76,31 @@ struct Player {
     FinalPoints finalPoints{};                     // awarded once at the end
 };
 
-struct State {
+// One bit per board cell. All unused dice share the same available sites.
+// Keep the index local to a position so direct edits to Player stay safe.
+struct PlacementIndex {
+    const BoardIndex& board;
+    CellMask occupied = 0, open = 0;
+    std::array<CellMask, 9> blockedCities{}; // keyed by building kind
+
+    explicit PlacementIndex(const BoardIndex& geometry) : board(geometry) {}
+
+    void add(int cell, const Tile& tile) {
+        occupied |= cellBit(cell);
+        open = (open | board.adjacent[cell]) & ~occupied;
+        if (tile.color == Color::Building) blockedCities[tile.kind] |= board.region[cell];
+    }
+
+    CellMask allowed(const Player& p, const Tile& tile) const {
+        CellMask sites = board.colors[static_cast<int>(tile.color)];
+        if (tile.color == Color::Building && !p.knowledge[1]) sites &= ~blockedCities[tile.kind];
+        return sites;
+    }
+};
+
+// Everything needed for deterministic actions, including settlement.
+// Candidate moves and turn plans can copy this without cloning a random world.
+struct PublicState {
     std::vector<Player> players;
     int active = 0, phase = 1, round = 1, whiteDie = 1;
     bool finished = false, bought = false;
@@ -54,14 +111,22 @@ struct State {
     int turnIndex = 0, trackClock = 0;
     std::array<int,6> bonusClaims{};
     std::array<int,5> phaseGoods{};                // all five face-up goods, 0..5
+};
+
+struct State : PublicState {
     std::array<std::vector<Tile>,7> bags;
     std::vector<int> goodsBag;                     // hidden, includes surplus box goods
     std::mt19937 rng;
 };
 
+// Per seat: a zero-based castle cell, -1 for default, or -2 for the expert pick (duels only).
 State newGame(int count, std::uint32_t seed, const std::vector<int>& maps = {},
               const std::vector<int>& castles = {});
-std::vector<Action> legalActions(const State& state);
+std::vector<Action> legalActions(const PublicState& state);
+// Replace the contents while reusing the caller's storage during rollouts.
+void legalActions(const PublicState& state, std::vector<Action>& out);
+// Use the active player's existing index when also evaluating the moves.
+void legalActions(const PublicState& state, std::vector<Action>& out, const PlacementIndex& sites);
 // Public placement and die-adjustment rules shared with the value estimator.
 bool canPlaceTile(const Player& player, const Tile& tile, int cell);
 int placementWorkerCost(const Player& player, int die, int cell);
@@ -69,16 +134,25 @@ int saleWorkerCost(const Player& player, int die, int good);
 int depotWorkerCost(const Player& player, int die, int depot);
 // Only apply a value from legalActions(state). Network/UI callers resolve an index first.
 void apply(State& state, const Action& action);
+// Includes income, initiative and settlement. If true, a new round is
+// pending. Call revealRound exactly once before continuing play, or discard
+// the preview after evaluating it without the new market, goods and dice.
+bool applyBeforeReveal(PublicState& state, const Action& action);
+void revealRound(State& state);
 struct PlacementPoints {
     int region = 0, colorBonus = 0;
 };
+// Apply a Take or Buy without removing the supplied tile from its depot.
+void receiveTile(PublicState& s, const Action& a, const Tile& tile);
 // Apply only the deterministic action effects, before any turn or chance transition.
 // End is a no-op here. Used on public copies for policy feature extraction.
-PlacementPoints applyActionEffects(State& state, const Action& action);
+PlacementPoints applyActionEffects(PublicState& state, const Action& action);
 std::string actionLabel(const State& state, const Action& action);
 FinalPoints endPoints(const Player& player);
-std::vector<int> ranking(const State& state);
-std::vector<int> trackOrder(const State& state);
+// For evaluators that have already counted the tiles on the estate.
+FinalPoints endPoints(const Player& player, const std::array<int, 9>& buildings, int animalTypes);
+std::vector<int> ranking(const PublicState& state);
+std::vector<int> trackOrder(const PublicState& state);
 const std::array<std::vector<int>,37>& neighbors();
 const std::array<std::vector<int>,37>& regions(int map = 1);
 }

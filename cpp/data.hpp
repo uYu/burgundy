@@ -24,6 +24,8 @@ struct Cell {
 };
 
 const std::vector<Cell>& board(int map = 1);
+// Zero-based starting cells in initial turn order for two-player games.
+std::array<int, 2> expertCastleStarts(int map);
 std::array<std::vector<Tile>, 7> supply();  // Includes the starting castles.
 std::vector<Color> depotColors(int players, int depot, int phase); // depot 0–5, phase 1–5.
 int blackCount(int players);

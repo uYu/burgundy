@@ -9,6 +9,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <initializer_list>
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
@@ -439,6 +440,31 @@ State duelRound(int seed, int round) {
     return s;
 }
 
+void reserveLookahead() {
+    // On the central board a building on cell 11 opens the castle at 6.
+    // Compare just the reserve and recruiting decisions from this position.
+    State s = newGame(2, 135);
+    for (auto& depot : s.depots) depot.clear();
+    s.depots[1] = {{Color::Castle}};
+    auto& p = s.players[s.active];
+    p.dice = {2, 3};
+    p.workers = 3;
+    p.silver = 0;
+    const std::vector<Action> moves{
+        requireAction(s, [](Action a){ return a.kind == Kind::Take && a.die == 0; }),
+        requireAction(s, [](Action a){ return a.kind == Kind::Workers && a.die == 0; }),
+    };
+    auto reserve = [&](DuelSearch v) { return heuristicFirstAction(s, moves, v) == 0; };
+    check(!reserve(DuelSearch::V0_6), "Credited a connection without a visible connector");
+    s.depots[0] = {{Color::Building, Bank}};
+    check(reserve(DuelSearch::V0_6) && !reserve(DuelSearch::V0_4),
+          "Only the reserve rollout should value a future castle site");
+    p.storage.swap(s.depots[0]);
+    check(reserve(DuelSearch::V0_6), "Missed a connector already in reserve");
+    s.phase = s.round = 5;
+    check(!reserve(DuelSearch::V0_6), "Counted two future placements with one die left");
+}
+
 void duelSearchVersions() {
     using namespace std::chrono_literals;
     // A single expansion exposes the opening proposed by the full-turn beam.
@@ -450,7 +476,8 @@ void duelSearchVersions() {
         return move.kind == Kind::Buy && combo.depots[move.depot][move.tile].color == color;
     };
     check(buy(DuelSearch::V1, Color::Mine), "Baseline opening changed");
-    for (auto version : {DuelSearch::V2, DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5}) {
+    for (auto version : {DuelSearch::V2, DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5, DuelSearch::V0_6,
+                         DuelSearch::V0_7}) {
         check(buy(version, Color::Castle), "Turn search missed the two-castle chain");
         for (int seed : {27, 58}) {
             State s = duelRound(seed, 25);
@@ -471,12 +498,15 @@ void duelSearchVersions() {
     const auto late = duelRound(1, 24);
     const MctsBudget budget{30s, 1024};
     const int exact = choose_action(late, 2, budget, DuelSearch::V2);
-    for (auto version : {DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5})
+    for (auto version : {DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5, DuelSearch::V0_6})
         check(choose_action(late, 2, budget, version) == exact,
               "Strategic estimate changed a search reaching the actual final score");
 
     RootTrialStats stats;
     const auto opening = newGame(2, 135);
+    choose_action(opening, 2, budget, DuelSearch::V0_6, &stats);
+    check(stats.simulations == budget.maxSimulations && !stats.trialVisits && !stats.pairedWorlds,
+          "Reserve rollout changed root budget allocation");
     const int pick = choose_action(opening, 2, budget, DuelSearch::V0_5, &stats);
     check(pick >= 0 && pick < static_cast<int>(legalActions(opening).size()),
           "Paired root search returned an illegal move");
@@ -487,10 +517,103 @@ void duelSearchVersions() {
     const int single = choose_action(opening, 2, {30s, 1}, DuelSearch::V0_5, &stats);
     check(stats.simulations == 1 && !stats.pairedWorlds && single == stats.shortChoice,
           "A single rollout must fall back to the first-pass choice");
+    check(stats.treeActions == 1 && stats.maxTreeDepth == 1 && !stats.opponentPaths && !stats.nextRoundPaths,
+          "Counted a rollout or a previous search as part of the tree");
     const auto lastFour = duelRound(1, 22);
     check(choose_action(lastFour, 2, budget, DuelSearch::V0_5, &stats) ==
           choose_action(lastFour, 2, budget, DuelSearch::V0_4) && stats.pairedWorlds == 0,
           "Settlement should use the existing endgame search");
+}
+
+void completeTurnSearch() {
+    using namespace std::chrono_literals;
+    const MctsBudget budget{30s, 512, DuelHorizon::Tree4, true};
+    auto replay = [](State s, const RootTrialStats& stats, int pick) {
+        check(!stats.turnPlan.empty() && stats.turnPlan.front() == pick, "Missing winning turn");
+        const int actor = s.active, round = s.round;
+        for (std::size_t i = 0; i < stats.turnPlan.size(); ++i) {
+            const auto actions = legalActions(s);
+            apply(s, actions.at(stats.turnPlan[i]));
+            const bool ended = s.finished || actor != s.active || round != s.round;
+            check(ended == (i + 1 == stats.turnPlan.size()), "Plan did not end exactly at the turn boundary");
+        }
+    };
+    // A one-visit search must follow the same width-six beam as v0.4.
+    const auto combo = duelRound(2, 11);
+    RootTrialStats stats;
+    const int first = choose_action(combo, 2, {30s, 1, DuelHorizon::Tree4, true}, DuelSearch::V0_4, &stats);
+    replay(combo, stats, first);
+    check(first == choose_action(combo, 2, {30s, 1}, DuelSearch::V0_4) &&
+          stats.turnPlan.size() >= 4 && stats.treeActions == static_cast<int>(stats.turnPlan.size()) &&
+          stats.turnDepthCounts == std::vector<int>({0, 1}) && !stats.opponentTurnPaths,
+          "A single turn lost its combo or counted rollout moves");
+
+    // A partial turn can start with a free action. Even retaining initiative
+    // across a phase boundary ends this player's turn.
+    auto s = newGame(2, 37);
+    s.round = 5;
+    s.turnIndex = 1;
+    s.active = s.order.back();
+    auto& player = s.players[s.active];
+    player.ships = 3;
+    player.used.fill(true);
+    player.silver = 2;
+    s.effect = Effect::Castle;
+    const int pick = choose_action(s, 2, budget, DuelSearch::V0_4, &stats);
+    replay(s, stats, pick);
+    check(stats.treePhaseEnds == budget.maxSimulations && stats.turnDepthCounts.at(0) == 0 &&
+          stats.turnPlan.size() >= 2 && !stats.reusedReveals, "Lost a free action or purchase decision");
+    auto hidden = s;
+    hidden.rng.seed(43);
+    for (auto& bag : hidden.bags) std::reverse(bag.begin(), bag.end());
+    std::reverse(hidden.goodsBag.begin(), hidden.goodsBag.end());
+    RootTrialStats repeat;
+    check(pick == choose_action(hidden, 2, budget, DuelSearch::V0_4, &repeat) &&
+          stats.turnPlan == repeat.turnPlan && stats.turnDepthCounts == repeat.turnDepthCounts &&
+          stats.treeActions == repeat.treeActions, "Turn plans read unrevealed supply or dice");
+}
+
+void widenedRoundReveals() {
+    using namespace std::chrono_literals;
+    // Two alternatives, both ending the phase. A fresh market is very
+    // unlikely to recur on its own. Each replay must revisit a tree node.
+    State s = newGame(2, 37);
+    s.turnIndex = 1;
+    s.active = s.order.back();
+    s.round = 5;
+    auto& p = s.players[s.active];
+    p.used[0] = true;
+    p.workers = p.silver = 0;
+    p.goods.fill(0);
+    p.goods[p.dice[1] - 1] = 1;
+    for (auto& depot : s.depots) depot.clear();
+    check(legalActions(s).size() == 2, "Expected only sale and recruitment");
+    RootTrialStats original, widened;
+    const int a = choose_action(s, 2, {30s, 8}, DuelSearch::V0_4, &original);
+    const int b = choose_action(s, 2, {30s, 8}, DuelSearch::V0_7, &widened);
+    check(a == b && original.treeActions == widened.treeActions && !widened.reusedReveals,
+          "Reused a chance sample before the initial independent draws");
+    choose_action(s, 2, {30s, 512}, DuelSearch::V0_4, &original);
+    const int pick = choose_action(s, 2, {30s, 512}, DuelSearch::V0_7, &widened);
+    // One initial rollout per edge precedes the pool. The number of
+    // independent draws is largest when the two edges split visits evenly.
+    const int draws = widened.simulations - widened.reusedReveals;
+    check(!original.reusedReveals && widened.simulations == 512 &&
+          draws >= std::ceil(std::sqrt(8 * 510)) && draws <= 2 + 2 * std::ceil(std::sqrt(8 * 256)),
+          "The two chance pools did not widen with the number of visits");
+    check(widened.nextRoundPaths >= widened.reusedReveals &&
+          widened.nextRoundPaths > original.nextRoundPaths && widened.treeActions > original.treeActions,
+          "Replaying a market did not extend the search tree");
+    State hidden = s;
+    hidden.rng.seed(615);
+    for (auto& bag : hidden.bags) std::reverse(bag.begin(), bag.end());
+    std::reverse(hidden.goodsBag.begin(), hidden.goodsBag.end());
+    RootTrialStats repeat;
+    check(choose_action(hidden, 2, {30s, 512}, DuelSearch::V0_7, &repeat) == pick &&
+          repeat.treeActions == widened.treeActions && repeat.reusedReveals == widened.reusedReveals &&
+          repeat.nextRoundDepthCounts == widened.nextRoundDepthCounts &&
+          repeat.nextRoundNewMoves == widened.nextRoundNewMoves,
+          "Hidden supply, live dice or a previous pool influenced the search");
 }
 
 void searchInformationBoundary(int players) {
@@ -533,7 +656,31 @@ void searchInformationBoundary(int players) {
     }
     if (players == 2) {
         const MctsBudget budget{std::chrono::seconds(30), 1024};
-        for (auto version : {DuelSearch::V1, DuelSearch::V2, DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5})
+        auto deep = budget;
+        deep.deepActions = true;
+        RootTrialStats left, right;
+        const auto originalDice = a.players[a.active].dice;
+        check(choose_action(a, 2, deep, DuelSearch::V0_4, &left) ==
+              choose_action(b, 2, deep, DuelSearch::V0_4, &right) &&
+              left.branchingDecisions == right.branchingDecisions &&
+              left.nextRoundDepthCounts == right.nextRoundDepthCounts &&
+              left.turnDepthCounts == right.turnDepthCounts &&
+              a.players[a.active].dice == originalDice && left.reusedReveals == 0,
+              "Deep search changed live dice or read hidden supply at a phase boundary");
+        auto focused = budget;
+        focused.deeperActions = true;
+        const int choice = choose_action(a, 2, focused, DuelSearch::V0_4, &left);
+        check(choice == choose_action(b, 2, focused, DuelSearch::V0_4, &right) &&
+              choice == choose_action(a, 2, focused, DuelSearch::V0_4) &&
+              left.firstReplays > 0 && left.firstReplays <= 3 * left.simulations / 4 &&
+              left.firstReplays == right.firstReplays && left.reusedReveals == right.reusedReveals &&
+              left.nextRoundCompared == right.nextRoundCompared &&
+              left.nextRoundDepthCounts == right.nextRoundDepthCounts &&
+              left.turnDepthCounts == right.turnDepthCounts &&
+              a.players[a.active].dice == originalDice,
+              "Repeated public reveals depended on hidden supply, live dice or statistics");
+        for (auto version : {DuelSearch::V1, DuelSearch::V2, DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5,
+                             DuelSearch::V0_6, DuelSearch::V0_7})
             check(choose_action(a, 2, budget, version) == choose_action(b, 2, budget, version),
                   "Duel search used the hidden bag order at a phase change");
     }
@@ -548,6 +695,17 @@ void checkCandidateOrder(const State& s, const std::vector<Action>& moves) {
         State next = s;
         apply(next, move);
         scores.push_back(heuristicPlayerValue(next, s.active));
+        if (s.round == 5 && s.turnIndex + 1 == static_cast<int>(s.players.size())) {
+            State preview = s;
+            const bool pending = applyBeforeReveal(preview, move);
+            check(pending == (next.phase != s.phase) && next.finished == preview.finished,
+                  "Incorrect phase boundary in candidate preview");
+            check(preview.rng == s.rng && preview.goodsBag == s.goodsBag && preview.phaseGoods == s.phaseGoods,
+                  "One-step preview revealed hidden information");
+            check(preview.order == next.order && preview.active == next.active &&
+                  heuristicPlayerValue(preview, s.active) == scores.back(),
+                  "Phase preview disagrees with full income, turn order or scoring");
+        }
     }
     std::vector<int> expected(moves.size());
     std::iota(expected.begin(), expected.end(), 0);
@@ -563,7 +721,7 @@ void hardSearchTimeBudget() {
     State s = newGame(2, 135);
     const auto moves = legalActions(s);
     check(moves.size() > 1, "Expected a branching opening");
-    for (auto version : {DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5}) {
+    for (auto version : {DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5, DuelSearch::V0_6, DuelSearch::V0_7}) {
         const auto start = Clock::now();
         const int choice = choose_action(s, 2, {}, version);
         const auto elapsed = Clock::now() - start;
@@ -639,24 +797,53 @@ void rootPuctPriors() {
           "PUCT did not preserve the simulation budget or hidden-information boundary");
 }
 
-void advancedEstates() {
-    for (int map = 2; map <= 9; ++map) {
+void estateGeometry() {
+    for (int map = 1; map <= 9; ++map) {
         const auto& cells = board(map);
         std::vector<int> castles;
         for (int i = 0; i < 37; ++i) if (cells[i].color == Color::Castle) castles.push_back(i);
-        check(cells.size() == 37 && castles.size() == 4, "Advanced estate has an invalid terrain layout");
+        check(cells.size() == 37 && castles.size() == 4, "Estate has an invalid terrain layout");
+        const auto& index = boardIndex(map);
+        std::array<int, 6> counts{};
+        std::size_t groupIndex = 0;
         for (int i = 0; i < 37; ++i) {
+            ++counts[static_cast<int>(cells[i].color)];
             const auto& component = regions(map)[i];
+            CellMask adjacent = 0;
+            for (int n : neighbors()[i]) adjacent |= cellBit(n);
+            CellMask region = 0;
+            for (int n : component) region |= cellBit(n);
+            check(index.region[i] == region, "Incorrect cached region mask");
+            check(index.adjacent[i] == adjacent && index.head[i] == component.front() &&
+                  index.size[i] == static_cast<int>(component.size()), "Incorrect cached board geometry");
+            for (int color = 0; color < 6; ++color)
+                check(bool(index.colors[color] & cellBit(i)) == (color == static_cast<int>(cells[i].color)),
+                      "Incorrect indexed terrain");
             check(std::find(component.begin(), component.end(), i) != component.end(), "Region omitted its own cell");
             for (int member : component) check(cells[member].color == cells[i].color, "Region crosses a terrain boundary");
             for (int neighbor : neighbors()[i]) if (cells[i].color == cells[neighbor].color)
                 check(std::find(component.begin(), component.end(), neighbor) != component.end(), "Same-color region was split");
+            if (component.front() != i) continue;
+            const auto& group = index.groups.at(groupIndex++);
+            check(group.head == i && group.color == cells[i].color, "Region order or terrain changed");
+            // Check each radius independently using axial hex distances.
+            for (int source = 0; source < 37; ++source) {
+                int nearest = 37;
+                for (int member : component) {
+                    const int q = cells[source].q - cells[member].q;
+                    const int r = cells[source].r - cells[member].r;
+                    nearest = std::min(nearest, (std::abs(q) + std::abs(r) + std::abs(q + r)) / 2);
+                }
+                for (int d = 1; d <= 6; ++d)
+                    check(bool(group.within[d - 1] & cellBit(source)) == (nearest <= d), "Wrong region distance mask");
+            }
         }
+        check(groupIndex == index.groups.size() && counts == index.colorSize, "Incorrect region or color totals");
         State s = newGame(2, 1234, {map, map}, {castles.front(), castles.back()});
         for (int seat = 0; seat < 2; ++seat) {
             const int start = seat == 0 ? castles.front() : castles.back();
             check(s.players[seat].map == map && s.players[seat].estate[start] &&
-                  s.players[seat].estate[start]->color == Color::Castle, "Chosen advanced starting castle was not honored");
+                  s.players[seat].estate[start]->color == Color::Castle, "Chosen starting castle was not honored");
         }
 
         // Complete a mine region on this particular map. Some estates join all
@@ -678,8 +865,143 @@ void advancedEstates() {
         const int size = static_cast<int>(mines.size());
         const int totalMines = std::count_if(cells.begin(), cells.end(), [](const Cell& c) { return c.color == Color::Mine; });
         check(p.score == size * (size + 1) / 2 + 10 + (size == totalMines ? 5 : 0),
-              "Advanced mine region or color completion was scored using a different estate");
+              "Mine region or color completion was scored using a different estate");
     }
+}
+
+void indexedPlacements() {
+    // Compare every bit against the single-cell rule while growing the
+    // estate. Knowledge 1 can lift a city restriction without rebuilding it.
+    for (int map = 1; map <= 9; ++map) {
+        Player p;
+        p.map = map;
+        PlacementIndex index(boardIndex(map));
+        for (int step = 0; step < 37; ++step) {
+            const int cell = (step * 13 + map) % 37;
+            const Color terrain = board(map)[cell].color;
+            const Tile tile{terrain, terrain == Color::Building ? 1 + step % 8 : 1};
+            p.estate[cell] = tile;
+            index.add(cell, tile);
+            for (bool allowDuplicates : {false, true}) {
+                p.knowledge[1] = allowDuplicates;
+                for (int i = 0; i < 37; ++i) {
+                    const auto color = board(map)[i].color;
+                    for (int kind = 1; kind <= (color == Color::Building ? 8 : 1); ++kind) {
+                        const Tile candidate{color, kind};
+                        const bool open = index.open & index.allowed(p, candidate) & cellBit(i);
+                        check(open == canPlaceTile(p, candidate, i), "Incremental placement mask disagrees with rules");
+                    }
+                }
+            }
+        }
+    }
+}
+
+void acquisitionScores() {
+    State s = newGame(2, 123);
+    auto& p = s.players[s.active];
+    p.dice = {1, 1};
+    p.workers = 3;
+    p.silver = 2;
+    p.knowledge[6] = true;
+    const Tile house{Color::Building, BoardingHouse}, hall{Color::Building, CityHall};
+    s.depots[0] = {house, hall};
+    s.depots[1] = {house, Tile{Color::Ship}};
+    // The same tiles can be taken at different worker costs or bought.
+    // Reverse the list to exercise ties, nonconsecutive discards and die 1.
+    for (int count = 1; count <= 3; ++count) {
+        p.storage.push_back(count == 1 ? hall : house);
+        for (Effect effect : {Effect::None, Effect::Castle, Effect::Workshop}) {
+            s.effect = effect;
+            auto moves = legalActions(s);
+            checkCandidateOrder(s, moves);
+            std::reverse(moves.begin(), moves.end());
+            std::stable_sort(moves.begin(), moves.end(), [](const Action& a, const Action& b) {
+                return a.discard < b.discard;
+            });
+            checkCandidateOrder(s, moves);
+        }
+    }
+    s.effect = Effect::None;
+    s.phase = s.round = 5;
+    p.used[0] = true;
+    checkCandidateOrder(s, legalActions(s));
+}
+
+void estateProgressValues() {
+    for (int map = 1; map <= 9; ++map) {
+        const int players = 2 + (map - 1) % 3;
+        State s = newGame(players, 123, std::vector<int>(players, map));
+        auto& p = s.players[s.active];
+        p.estate.fill(std::nullopt);
+        p.goods.fill(0);
+        s.phase = 5;
+        for (int dice = 0; dice <= 4; ++dice) {
+            s.round = dice <= 2 ? 5 : 4;
+            p.used = {dice == 0 || dice % 2 == 1, dice == 0};
+            const double empty = heuristicPlayerValue(s, s.active);
+            for (int n = 1; n <= goodsPerType; ++n) {
+                p.goods[0] = n;
+                const double extra = n + ((n - 1) * 0.75 + 0.25) * (players - 1) * std::min(1.0, dice / 3.0);
+                check(std::abs(heuristicPlayerValue(s, s.active) - empty - extra) < 1e-10,
+                      "Goods discount changed with quantity, player count or remaining dice");
+            }
+            p.goods[0] = 0;
+        }
+
+        // Fill cities backwards so each head can be both open and the
+        // representative of a partial region, then close it completely.
+        s.phase = s.round = 1;
+        p.used.fill(false);
+        const double empty = heuristicPlayerValue(s, s.active);
+        int built = 0;
+        for (int i = 36; i >= 0; --i) {
+            if (board(map)[i].color != Color::Building) continue;
+            const auto& city = regions(map)[i];
+            const auto pos = std::find(city.begin(), city.end(), i);
+            p.estate[i] = Tile{Color::Building, 1 + static_cast<int>(pos - city.begin())};
+            double expected = empty + 1.25 * ++built;
+            for (int cell = 0; cell < 37; ++cell) {
+                const auto& region = regions(map)[cell];
+                if (region.front() == cell) {
+                    const int size = static_cast<int>(region.size());
+                    const int filled = std::count_if(region.begin(), region.end(), [&](int n) { return bool(p.estate[n]); });
+                    const double fraction = double(filled) / size;
+                    if (filled && filled < size)
+                        expected += 0.65 * (size * (size + 1) / 2 + 10) * fraction * fraction;
+                }
+                const auto& around = neighbors()[cell];
+                if (!p.estate[cell] && std::any_of(around.begin(), around.end(), [&](int n) { return bool(p.estate[n]); }))
+                    expected += 0.20;
+            }
+            check(std::abs(heuristicPlayerValue(s, s.active) - expected) < 1e-10, "Region or open cell miscounted");
+        }
+    }
+}
+
+void reserveValues() {
+    State s = newGame(2, 123);
+    auto& p = s.players[s.active];
+    const double empty = heuristicPlayerValue(s, s.active);
+    auto stock = [&](std::initializer_list<Tile> tiles) {
+        p.storage = tiles;
+        return heuristicPlayerValue(s, s.active) - empty;
+    };
+    const Tile mine{Color::Mine}, ship{Color::Ship}, knowledge{Color::Knowledge, 8};
+    // Only one mine site borders the central castle. The other two mines
+    // must wait, each worth 0.65 with all 50 dice still available.
+    const double mineValue = stock({mine});
+    check(std::abs(stock({mine, mine, mine}) - (mineValue + 0.70 * 0.65 + 0.45 * 0.65)) < 1e-10,
+          "Three tiles claimed the same mine site");
+    std::array<double, 3> values{mineValue, stock({ship}), stock({knowledge})};
+    std::sort(values.begin(), values.end());
+    const double expected = values[2] + 0.70 * values[1] + 0.45 * values[0];
+    const std::array<Tile, 3> tiles{mine, ship, knowledge};
+    std::array<int, 3> order{0, 1, 2};
+    do {
+        check(std::abs(stock({tiles[order[0]], tiles[order[1]], tiles[order[2]]}) - expected) < 1e-10,
+              "Independent reserve values changed with storage order");
+    } while (std::next_permutation(order.begin(), order.end()));
 }
 
 void competingStorageSites() {
@@ -715,7 +1037,7 @@ void fullMatch(int count, int seed, bool useAI, std::array<Timing, 3>& timings,
         check(s.active == s.order[s.turnIndex], "Active player disagrees with current order");
         const auto moves = legalActions(s);
         check(!moves.empty(), "A nonterminal position has no moves");
-        if (count == 2) checkCandidateOrder(s, moves);
+        checkCandidateOrder(s, moves);
         const int level = s.active % 3;
         int choice = 0;
         if (useAI) {
@@ -749,7 +1071,9 @@ void fullMatch(int count, int seed, bool useAI, std::array<Timing, 3>& timings,
         check(naturalActions[i] == 50, "Wrong natural action count across 25 rounds");
         check(s.players[i].finalPoints.total() == endPoints(s.players[i]).total(), "Wrong final settlement");
     }
-    check(legalActions(s).empty() && choose_action(s) == -1, "Game accepted moves after scoring");
+    std::vector<Action> reused(1);
+    legalActions(s, reused);
+    check(reused.empty() && legalActions(s).empty() && choose_action(s) == -1, "Game accepted moves after scoring");
     const auto ranks = ranking(s);
     check(static_cast<int>(ranks.size()) == count, "Incomplete final ranking");
     for (int i = 1; i < count; ++i)
@@ -793,13 +1117,20 @@ int main() {
         for (int players : {2, 4}) searchLastDie(players);
         valueModelSeatSymmetry();
         searchContestedShipping();
+        reserveLookahead();
         duelSearchVersions();
+        completeTurnSearch();
+        widenedRoundReveals();
         for (int players : {2, 3}) searchInformationBoundary(players);
         hardSearchTimeBudget();
         nominatedRootTrials();
         rootPuctPriors();
+        indexedPlacements();
+        acquisitionScores();
+        estateProgressValues();
+        reserveValues();
         competingStorageSites();
-        advancedEstates();
+        estateGeometry();
         for (int count = 2; count <= 4; ++count) {
             for (int seed = 1; seed <= 5; ++seed) fullMatch(count, seed, false, timings);
             fullMatch(count, 711 + count, true, timings);

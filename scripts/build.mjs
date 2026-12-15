@@ -47,7 +47,7 @@ export function build(test = false) {
     const compiler = process.env.CXX || 'c++'
     run(compiler, [
       '-std=c++17',
-      '-O2',
+      '-O3',
       '-Wall',
       '-Wextra',
       ...standardLibraryFlags(compiler),

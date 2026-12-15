@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { build } from '../scripts/build.mjs'
-import { openingFor, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
+import { castleOpening, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
 import { decisionHints, depotTileActions } from '../web/decision.js'
 import { art } from '../web/view.js'
 import { existsSync } from 'node:fs'
@@ -42,8 +42,27 @@ test('Duel versions accept a shared simulation cap and reject unknown versions',
     const { status, stdout } = spawnSync(bin, ['--fixed-simulations', '1024', ...args], { input, encoding: 'utf8' })
     return { status, data: JSON.parse(stdout) }
   }
-  const defaultChoice = search().data.choice
-  for (const version of ['v1', 'v2', 'v3', 'v0.4', 'v0.5']) {
+  const baseline = search().data
+  const defaultChoice = baseline.choice
+  assert.equal(baseline.searchStats, undefined)
+  const { searchStats: stats, ...reported } = search('--search-stats', '--duel-search', 'v0.4').data
+  assert.deepEqual(reported, baseline)
+  assert.equal(stats.simulations, 1024)
+  assert.ok(stats.elapsedUs > 0 && stats.treeActions > stats.simulations)
+  assert.ok(stats.maxTreeDepth >= stats.treeActions / stats.simulations)
+  assert.ok(stats.opponentPaths >= 0 && stats.opponentPaths <= stats.simulations)
+  assert.ok(stats.nextRoundPaths >= 0 && stats.nextRoundPaths <= stats.simulations)
+  assert.equal(stats.reusedReveals, 0)
+  const widened = search('--duel-search', 'v0.7', '--search-stats').data.searchStats
+  assert.equal(widened.simulations, 1024)
+  assert.ok(widened.reusedReveals > 0 && widened.reusedReveals <= widened.nextRoundPaths)
+  for (const sample of [stats, widened]) {
+    const depths = sample.nextRoundDepthCounts
+    assert.equal(depths.reduce((a, b) => a + b, 0), sample.simulations)
+    assert.equal(sample.simulations - depths[0], sample.nextRoundPaths)
+    assert.ok(sample.nextRoundForced + sample.nextRoundNewMoves <= sample.nextRoundPaths)
+  }
+  for (const version of ['v1', 'v2', 'v3', 'v0.4', 'v0.5', 'v0.6', 'v0.7']) {
     const { status, data } = search('--duel-search', version)
     assert.equal(status, 0)
     assert.ok(data.actions[data.choice])
@@ -53,6 +72,98 @@ test('Duel versions accept a shared simulation cap and reject unknown versions',
   assert.equal(search('--budget-ms', '1000').status, 1)
   assert.equal(search('--duel-search', 'invalid').status, 1)
   assert.equal(search('--duel-search').status, 1)
+})
+test('Duel horizons keep v0.4 sampling and can simulate at least to phase end', () => {
+  function run(...args) {
+    const { status, stdout } = spawnSync(bin, ['--search-stats', '--fixed-simulations', '128', ...args], {
+      input: '2 135 1 2 0 0\n', encoding: 'utf8',
+    })
+    return { status, ...JSON.parse(stdout) }
+  }
+  const base = run()
+  const tree = run('--duel-horizon', 'tree4')
+  assert.equal(tree.status, 0)
+  assert.equal(tree.choice, base.choice)
+  assert.equal(tree.searchStats.treeActions, base.searchStats.treeActions)
+  assert.equal(tree.searchStats.thirdRoundPaths, 0)
+  assert.equal(tree.searchStats.simulatedPhaseEnds, 0)
+  for (const horizon of ['phase', 'six']) {
+    const { status, searchStats } = run('--duel-horizon', horizon)
+    assert.equal(status, 0)
+    assert.equal(searchStats.simulations, 128)
+    assert.equal(searchStats.reusedReveals, 0)
+    assert.equal(searchStats.simulatedPhaseEnds, 128)
+    assert.equal(searchStats.treePhaseEnds, 0)
+  }
+  assert.equal(run('--duel-horizon', 'invalid').status, 1)
+  assert.equal(run('--duel-horizon', 'phase', '--duel-horizon', 'six').status, 1)
+  assert.equal(run('--duel-search', 'v0.7', '--duel-horizon', 'phase').status, 1)
+})
+
+test('Duel turn search reports completed turns separately from actions and rollouts', () => {
+  const run = (input, ...extra) => {
+    const { status, stdout } = spawnSync(bin, [
+      '--search-stats', '--duel-horizon', 'tree4', '--fixed-simulations', '1024', ...extra,
+    ], { input, encoding: 'utf8' })
+    return { status, ...JSON.parse(stdout) }
+  }
+  const input = '2 135 1 2 0 0\n'
+  const original = run(input)
+  const turns = run(input, '--duel-turns')
+  assert.equal(turns.status, 0)
+  assert.equal(turns.choice, turns.searchStats.turnPlan[0])
+  assert.deepEqual(original.searchStats.turnPlan, [])
+  for (const { searchStats: stats } of [original, turns]) {
+    for (const counts of [stats.turnDepthCounts, stats.nextRoundTurnDepthCounts])
+      assert.equal(counts.reduce((a, b) => a + b, 0), stats.simulations)
+    assert.ok(stats.opponentTurnPaths <= stats.opponentPaths)
+    assert.equal(stats.reusedReveals, 0)
+  }
+  const stats = turns.searchStats
+  assert.equal(stats.turnDepthCounts[0], 0)
+  assert.equal(stats.opponentTurnPaths, stats.opponentPaths)
+  assert.equal(stats.nextRoundPaths, stats.simulations - stats.nextRoundTurnDepthCounts[0])
+  assert.ok(stats.opponentTurnPaths > original.searchStats.opponentTurnPaths)
+  assert.equal(run(input, '--duel-turns', '--duel-turns').status, 1)
+  assert.equal(run(input, '--duel-turns', '--duel-search', 'v0.7').status, 1)
+  assert.equal(run('3 135 1 2 0 0\n', '--duel-turns').status, 1)
+})
+test('Deeper v0.4 preserves the root turn policy and explores individual actions', () => {
+  function run(count, ...args) {
+    const { status, stdout } = spawnSync(bin, [
+      '--search-stats', '--fixed-simulations', String(count), ...args,
+    ], { input: '2 83333 1 2 3 0 6 2 1 2 2 33 33\n', encoding: 'utf8' })
+    return { status, ...JSON.parse(stdout) }
+  }
+  assert.equal(run(1, '--duel-deep').choice, run(1).choice)
+  const base = run(2048)
+  const { status, searchStats: stats } = run(2048, '--duel-deep')
+  assert.equal(status, 0)
+  assert.equal(stats.simulations, 2048)
+  assert.equal(stats.reusedReveals, 0)
+  assert.deepEqual(stats.turnPlan, [])
+  assert.ok(stats.branchingDecisions <= stats.treeActions)
+  assert.ok(stats.nextRoundPaths > base.searchStats.nextRoundPaths)
+  assert.equal(run(1, '--duel-deeper').choice, run(1).choice)
+  const deeper = run(2048, '--duel-deeper')
+  assert.equal(deeper.status, 0)
+  const focused = deeper.searchStats
+  assert.equal(focused.simulations, 2048)
+  assert.deepEqual(focused.turnPlan, [])
+  assert.equal(focused.rootMoves, stats.rootMoves)
+  assert.equal(focused.rootVisited, focused.rootMoves)
+  assert.equal(stats.firstReplays, 0)
+  assert.ok(focused.firstReplays > 0 && focused.firstReplays <= focused.nextRoundPaths)
+  assert.ok(focused.reusedReveals >= focused.firstReplays)
+  assert.ok(focused.branchingDecisions > stats.branchingDecisions)
+  const completed = focused.nextRoundTurnDepthCounts.slice(2).reduce((a, b) => a + b, 0)
+  assert.ok(focused.nextRoundCompared > 0 && focused.nextRoundCompared <= completed)
+  for (const flag of ['--duel-turns', '--duel-deep', '--duel-deeper'])
+    assert.equal(run(1, '--duel-deeper', flag).status, 1)
+  assert.equal(run(1, '--duel-deeper', '--duel-search', 'v0.7').status, 1)
+  assert.equal(run(1, '--duel-deep', '--duel-turns').status, 1)
+  assert.equal(run(1, '--duel-deep', '--duel-search', 'v0.7').status, 1)
+  assert.equal(run(1, '--duel-deep', '--duel-deep').status, 1)
 })
 test('v0.4 accepts separate time budgets and rejects malformed limits', () => {
   function run(...args) {
@@ -97,6 +208,38 @@ test('The 50-game series balances maps, swaps seats and keeps scores in budget o
   assert.deepEqual(game2.roundScores.slice(0, 2), [[4, 2], [4, 8]])
   assert.equal(game2.lastMove, '1s · C')
 })
+test('Castle series swaps only the policies, including when the random site matches the expert', async () => {
+  const seed = 57, engine = { level: 2 }
+  const shared = { map: 4, castle: 13 }
+  const original = await engineSnapshot(bin, seed, [], shared, engine, false)
+  assert.equal(original.active, 1)
+  for (const game of [1, 2]) {
+    const [expert, random] = seatsFor(game)
+    const opening = await castleOpening(bin, seed, shared, expert)
+    const state = await engineSnapshot(bin, seed, [], opening, engine, false)
+    assert.equal(opening.firstSeat, original.active)
+    assert.equal(opening.castles[expert], expert === original.active ? 23 : 13)
+    assert.equal(opening.castles[random], shared.castle)
+    assert.deepEqual(state.players.map(p => p.estate.findIndex(Boolean)), opening.castles)
+    assert.deepEqual(state.depots, original.depots)
+    assert.deepEqual(state.phaseGoods, original.phaseGoods)
+    assert.equal(state.white, original.white)
+    assert.deepEqual(state.players.map(p => p.dice), original.players.map(p => p.dice))
+    assert.deepEqual(state.players[random], original.players[random])
+  }
+})
+test('Expert budget matches keep both castles fixed by turn order when budgets swap seats', async () => {
+  for (const seed of [5, 57]) {
+    const shared = { map: 4, castle: 0 }
+    const opening = await castleOpening(bin, seed, shared, 'both')
+    const initial = await engineSnapshot(bin, seed, [], opening, { level: 2 }, false)
+    assert.equal(opening.firstSeat, initial.active)
+    assert.deepEqual(initial.order.map(seat => opening.castles[seat]), [23, 13])
+    assert.deepEqual(initial.players.map(p => p.estate.findIndex(Boolean)), opening.castles)
+    const budgetStarts = [1, 2].map(game => opening.castles[seatsFor(game)[0]])
+    assert.deepEqual(budgetStarts.sort((a, b) => a - b), [13, 23])
+  }
+})
 test('Two-player AI hints preserve the position and their chosen actions can be replayed', () => {
   const state = twoPlayerSnapshot(135)
   const { choice: initialChoice, ...original } = state
@@ -132,16 +275,36 @@ test('Each seat can choose a different estate and starting castle', () => {
     assert.equal(p.estate[castles[seat]].color, 0)
   }
 })
-test('Opening search depends only on the map and replays with explicit sites', () => {
-  const start = (p) => p.estate.findIndex(Boolean)
-  const pair = call(0, [], [1, 6, 6, -2, -2], 2, 2, 57).data
-  const site = start(pair.players[0])
-  assert.equal(pair.boards[5][site][3], 0)
-  assert.equal(start(pair.players[1]), site)
+test('Expert castle picks follow the initial turn order on all nine estates', () => {
+  const first = [19, 22, 33, 24, 32, 19, 35, 32, 35]
+  const second = [19, 22, 33, 14, 32, 3, 35, 6, 21]
+  for (const [seed, leader] of [[5, 0], [57, 1]]) {
+    for (let map = 1; map <= 9; ++map) {
+      const { status, data } = call(0, [], [1, map, map, -2, -2], 1, 2, seed)
+      assert.equal(status, 0)
+      assert.equal(data.active, leader)
+      const sites = [first[map - 1] - 1, second[map - 1] - 1]
+      assert.deepEqual(data.expertStarts[map - 1], sites)
+      assert.deepEqual(data.order.map((seat) => data.players[seat].estate.findIndex(Boolean)), sites)
+    }
+  }
+})
+test('Expert picks coexist with manual and default sites and replay without extra draws', () => {
+  // Seat 1 moves first. Both seats must use their own map and their actual position.
+  for (const [requested, resolved] of [
+    [[-2, -2], [13, 34]],
+    [[0, -2], [0, 34]],
+    [[-2, 15], [13, 15]],
+    [[-1, -2], [-1, 34]],
+  ]) {
+    const replay = (sites) => call(0, [0], [1, 4, 9, ...sites], 2, 2, 57)
+    const actual = replay(requested)
+    assert.equal(actual.status, 0)
+    assert.deepEqual(actual, replay(resolved))
+  }
   const position = call(0, [], [1, 1, 6, -1, -2], 2, 2, 971).data
-  assert.equal(start(position.players[0]), 18)
-  assert.equal(start(position.players[1]), site)
-  assert.deepEqual(call(0, [], [1, 1, 6, -1, site], 2, 2, 971).data, position)
+  assert.equal(position.players[0].estate.findIndex(Boolean), 18)
+  assert.equal(position.players[1].estate.findIndex(Boolean), 18)
   assert.equal(call(0, [], [1, 1, 6, -1, -3], 2, 2).status, 1)
   assert.equal(call(0, [], [1, 1, 6, 5, -1, -2, -1], 2, 3).status, 1)
 })

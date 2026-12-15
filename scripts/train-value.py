@@ -27,7 +27,7 @@ LONG_TERM = [0, 1, 4, 13, 14, 16, 17, 18, 23, 24, 31,
 
 def compiler_options():
     compiler = os.environ.get("CXX", "c++")
-    flags = ["-std=c++17", "-O2", "-Icpp"]
+    flags = ["-std=c++17", "-O3", "-Icpp"]
     if sys.platform == "darwin":
         headers = subprocess.run([compiler, "-std=c++17", "-E", "-x", "c++", "-"],
                                  input=b"#include <array>\n", stdout=subprocess.DEVNULL,
@@ -47,6 +47,7 @@ def build_generator(directory):
         fingerprint.update((ROOT / name).read_bytes())
     generator = directory / "generate-value-data"
     compiler, flags = compiler_options()
+    fingerprint.update("\0".join(flags).encode())
     subprocess.run([compiler, *flags, *sources, "-o", str(generator)], cwd=ROOT, check=True)
     return generator, fingerprint.hexdigest()[:16]
 

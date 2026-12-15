@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+OPTIMIZATION = "-O3"
 SOURCES = ["scripts/value-arena.cpp", "cpp/data.cpp", "cpp/game.cpp", "cpp/search.cpp",
            "cpp/value_features.cpp", "cpp/value_model.cpp"]
 HEADERS = ["cpp/data.hpp", "cpp/game.hpp", "cpp/search.hpp", "cpp/value_model.hpp"]
@@ -66,7 +67,7 @@ def build_arena(directory, files, weights, compiler):
         for name, content in files.items():
             (workspace / Path(name).name).write_bytes(content)
         (workspace / "value_weights.hpp").write_bytes(weights)
-        flags = ["-std=c++17", "-O2", "-I."]
+        flags = ["-std=c++17", OPTIMIZATION, "-I."]
         if sys.platform == "darwin":
             probe = subprocess.run([*compiler, "-std=c++17", "-x", "c++", "-E", "-"],
                                    input=b"#include <array>\n", capture_output=True)
@@ -188,6 +189,7 @@ def main():
     weights = args.weights.read_bytes()
     config = {"weights_sha256": hashlib.sha256(weights).hexdigest(), "engine_sources_sha256": source_hash,
               "compiler": subprocess.check_output([*compiler, "--version"], text=True).splitlines()[0],
+              "optimization": OPTIMIZATION,
               "games": args.games, "first_seed": args.first_seed, "baseline_time_ms": args.time_ms,
               "candidate_level": 3, "baseline_level": 2, "maps": [1, 1]}
     with exclusive_output(output):

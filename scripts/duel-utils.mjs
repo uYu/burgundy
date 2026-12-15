@@ -20,8 +20,8 @@ export function openingFor(seed, boards, firstSeed) {
 
 export function engineSnapshot(binary, seed, history, opening, engine, move, timeout = 20000) {
   const args = move ? engine.args : []
-  const { map, castle } = opening
-  const config = map ? [1, map, map, castle, castle] : [0]
+  const { map, castle, castles = [castle, castle] } = opening
+  const config = map ? [1, map, map, ...castles] : [0]
   const input = [2, seed, move ? 2 : 0, engine.level, history.length, ...history, ...config]
   return new Promise((accept, reject) => {
     const child = execFile(
@@ -40,6 +40,19 @@ export function engineSnapshot(binary, seed, history, opening, engine, move, tim
     child.stdin.on('error', reject)
     child.stdin.end(input.join(' ') + '\n')
   })
+}
+
+// Pick the random side's site outside the game RNG. Resolve the engine's
+// expert preset by initial turn order, then persist actual sites by seat.
+export async function castleOpening(binary, seed, { map, castle }, expertSeat) {
+  const castles = [0, 1].map(seat => expertSeat === 'both' || seat === expertSeat ? -2 : castle)
+  const initial = await engineSnapshot(binary, seed, [], { map, castles }, { level: 2 }, false)
+  for (const [seat, player] of initial.players.entries()) {
+    const expected = castles[seat] === -2 ? initial.expertStarts[map - 1][initial.order.indexOf(seat)] : castle
+    castles[seat] = player.estate.findIndex(Boolean)
+    if (castles[seat] !== expected) throw Error('起始城堡与选址策略不匹配。')
+  }
+  return { map, castles, firstSeat: initial.active }
 }
 
 export const seatsFor = game => game % 2 === 1 ? [0, 1] : [1, 0]

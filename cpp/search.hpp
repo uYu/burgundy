@@ -8,17 +8,30 @@ namespace burgundy {
 struct State;
 struct Action;
 
+// Optional depth probes for two-player v0.4. Keep sampling and evaluation
+// policy fixed while varying only the tree and final evaluation horizons.
+enum class DuelHorizon { Default, Tree4, PhaseEnd, Six };
+
 struct MctsBudget {
     std::chrono::milliseconds time{1000};
     int maxSimulations = std::numeric_limits<int>::max();
+    DuelHorizon horizon = DuelHorizon::Default;
+    bool fullTurns = false; // v0.4 only, choose one complete turn per tree edge
+    bool deepActions = false; // v0.4 only, concentrate visits below the root
+    bool deeperActions = false; // also search multiple replies to sampled reveals
 };
 
 // Baseline in victory points for the learned residual and its training labels.
 double heuristicPlayerValue(const State& state, int seat);
 
+// Versions apply only to two-player difficulty 2. Keep the baseline for paired games.
+enum class DuelSearch { V1, V2, V3, V0_4, V0_5, V0_6, V0_7 };
+inline constexpr DuelSearch defaultDuelSearch = DuelSearch::V0_4;
+
 // Public-seeded worlds for external policy probes. Equal sample numbers use common draws.
 State publicSearchWorld(const State& state, unsigned sample);
-int heuristicFirstAction(const State& state, const std::vector<Action>& legal);
+int heuristicFirstAction(const State& state, const std::vector<Action>& legal,
+                         DuelSearch version = DuelSearch::V1);
 std::vector<int> heuristicActionOrder(const State& state, const std::vector<Action>& legal);
 struct RootTrialStats {
     int candidates = 0;
@@ -27,6 +40,30 @@ struct RootTrialStats {
     int shortChoice = -1;
     int finalists = 0;
     int pairedWorlds = 0;
+    // Tree actions include the selected root move, excluding all rollout moves.
+    long long treeActions = 0;
+    long long branchingDecisions = 0; // node has at least two distinct edges
+    int maxTreeDepth = 0;
+    int opponentPaths = 0;
+    int nextRoundPaths = 0;
+    int reusedReveals = 0; // counts all replayed reveals, possibly several per path
+    int firstReplays = 0; // replays at the first boundary only
+    int rootMoves = 0, rootVisited = 0;
+    int nextRoundCompared = 0; // finished next round, both revisited a move after trying alternatives
+    // Bucket d counts simulations with d tree actions after the first reveal.
+    // Classify their first action separately from subsequent exploration.
+    std::vector<int> nextRoundDepthCounts;
+    int nextRoundForced = 0;
+    int nextRoundNewMoves = 0;
+    int thirdRoundPaths = 0;
+    int treePhaseEnds = 0;
+    int simulatedPhaseEnds = 0;
+    // Same unit for action and turn trees: only count actual turn boundaries
+    // crossed inside the tree, including automatic ends and initiative changes.
+    std::vector<int> turnDepthCounts;
+    std::vector<int> nextRoundTurnDepthCounts;
+    int opponentTurnPaths = 0;
+    std::vector<int> turnPlan; // legal indices for replaying the winning root line
 };
 int guidedRootSearch(const State& state, MctsBudget budget,
                      std::chrono::steady_clock::time_point started, const std::vector<int>& priority,
@@ -37,13 +74,6 @@ int guidedRootSearch(const State& state, MctsBudget budget,
 int rootPuctSearch(const State& state, MctsBudget budget, std::chrono::steady_clock::time_point start,
                    const std::vector<double>& priors, double exploration, std::vector<int>& visits);
 int teacherAction(const State& state, MctsBudget budget, std::vector<int>& visits);
-
-// Versions apply only to two-player difficulty 2. Keep the baseline for paired games.
-enum class DuelSearch { V1, V2, V3, V0_4, V0_5 };
-inline constexpr DuelSearch defaultDuelSearch = DuelSearch::V0_4;
-
-// Evaluates the legal starting cells on independent, paired two-player openings.
-int searchStartingCastle(int map);
 
 // Return an index into legalActions(state), or -1 for a finished game.
 // 0 casual, 1 tactical, 2 ISMCTS; two-player only: 3 value net, 4 ISMCTS with a value net.

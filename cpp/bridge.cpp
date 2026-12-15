@@ -2,6 +2,7 @@
 #include "search.hpp"
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -74,14 +75,20 @@ void play(State& s, const std::vector<Action>& choices, int index, std::vector<E
     e.gain=s.players[e.seat].score-before;
     log.push_back(e);
 }
-void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int choice) {
+void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int choice,
+              const RootTrialStats* stats, long long elapsedUs) {
     o << "{\"choice\":" << choice << ",\"phase\":" << s.phase << ",\"round\":" << s.round << ",\"active\":" << s.active
       << ",\"finished\":" << (s.finished?"true":"false") << ",\"bought\":" << s.bought << ",\"effect\":" << int(s.effect) << ",\"white\":" << s.whiteDie;
     o << ",\"order\":"; numbers(o,s.order);
     o << ",\"track\":"; numbers(o,trackOrder(s));
     o << ",\"phaseGoods\":"; numbers(o,s.phaseGoods);
     o << ",\"ranking\":"; numbers(o,ranking(s));
-    o << ",\"boards\":[";
+    o << ",\"expertStarts\":[";
+    for (int map=1; map<=9; ++map) {
+        if (map>1) o << ',';
+        numbers(o, expertCastleStarts(map));
+    }
+    o << "],\"boards\":[";
     for (int map=1; map<=9; ++map) {
         if (map>1) o << ',';
         array(o,board(map),[&](const Cell& c){ o << '[' << c.q << ',' << c.r << ',' << c.die << ',' << int(c.color) << ']'; });
@@ -92,6 +99,26 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
     o << ",\"depotGoods\":"; array(o,s.depotGoods,[&](const auto& g){ numbers(o,g); });
     o << ",\"actions\":"; array(o,legalActions(s),[&](const Action& a){ action(o,s,a); });
     o << ",\"log\":"; array(o,log,[&](const Entry& e){ o << '[' << e.seat << ',' << e.phase << ',' << e.round << ',' << e.gain << ','; quoted(o,e.label); o << ']'; });
+    if (stats) {
+        o << ",\"searchStats\":{\"elapsedUs\":" << elapsedUs << ",\"simulations\":" << stats->simulations
+          << ",\"treeActions\":" << stats->treeActions << ",\"maxTreeDepth\":" << stats->maxTreeDepth
+          << ",\"branchingDecisions\":" << stats->branchingDecisions
+          << ",\"rootMoves\":" << stats->rootMoves << ",\"rootVisited\":" << stats->rootVisited
+          << ",\"firstReplays\":" << stats->firstReplays << ",\"nextRoundCompared\":" << stats->nextRoundCompared
+          << ",\"opponentPaths\":" << stats->opponentPaths << ",\"nextRoundPaths\":" << stats->nextRoundPaths
+          << ",\"reusedReveals\":" << stats->reusedReveals << ",\"nextRoundForced\":" << stats->nextRoundForced
+          << ",\"nextRoundNewMoves\":" << stats->nextRoundNewMoves << ",\"thirdRoundPaths\":" << stats->thirdRoundPaths
+          << ",\"treePhaseEnds\":" << stats->treePhaseEnds << ",\"simulatedPhaseEnds\":" << stats->simulatedPhaseEnds
+          << ",\"nextRoundDepthCounts\":";
+        numbers(o, stats->nextRoundDepthCounts);
+        o << ",\"turnDepthCounts\":";
+        numbers(o, stats->turnDepthCounts);
+        o << ",\"nextRoundTurnDepthCounts\":";
+        numbers(o, stats->nextRoundTurnDepthCounts);
+        o << ",\"opponentTurnPaths\":" << stats->opponentTurnPaths << ",\"turnPlan\":";
+        numbers(o, stats->turnPlan);
+        o << '}';
+    }
     o << '}';
 }
 }
@@ -100,16 +127,46 @@ int main(int argc, char** argv) {
     try {
         MctsBudget budget;
         DuelSearch version = defaultDuelSearch;
-        bool timeSpecified = false;
-        for (int i = 1; i < argc; i += 2) {
-            if (i + 1 == argc) throw std::runtime_error("缺少搜索参数值。");
-            const std::string_view option(argv[i]), limit(argv[i + 1]);
+        bool timeSpecified = false, reportStats = false;
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view option(argv[i]);
+            if (option == "--search-stats") {
+                reportStats = true;
+                continue;
+            }
+            if (option == "--duel-turns") {
+                if (budget.fullTurns) throw std::runtime_error("不能重复指定整回合搜索。");
+                budget.fullTurns = true;
+                continue;
+            }
+            if (option == "--duel-deep") {
+                if (budget.deepActions) throw std::runtime_error("不能重复指定逐动作加深搜索。");
+                budget.deepActions = true;
+                continue;
+            }
+            if (option == "--duel-deeper") {
+                if (budget.deeperActions) throw std::runtime_error("不能重复指定加深搜索。");
+                budget.deeperActions = true;
+                continue;
+            }
+            if (++i == argc) throw std::runtime_error("缺少搜索参数值。");
+            const std::string_view limit(argv[i]);
+            if (option == "--duel-horizon") {
+                if (budget.horizon != DuelHorizon::Default) throw std::runtime_error("不能重复指定搜索深度。");
+                if (limit == "tree4") budget.horizon = DuelHorizon::Tree4;
+                else if (limit == "phase") budget.horizon = DuelHorizon::PhaseEnd;
+                else if (limit == "six") budget.horizon = DuelHorizon::Six;
+                else throw std::runtime_error("搜索深度可选 tree4、phase 或 six。");
+                continue;
+            }
             if (option == "--duel-search") {
                 if (limit == "v1") version = DuelSearch::V1;
                 else if (limit == "v2") version = DuelSearch::V2;
                 else if (limit == "v3") version = DuelSearch::V3;
                 else if (limit == "v0.4" || limit == "v4") version = DuelSearch::V0_4;
                 else if (limit == "v0.5") version = DuelSearch::V0_5;
+                else if (limit == "v0.6") version = DuelSearch::V0_6;
+                else if (limit == "v0.7") version = DuelSearch::V0_7;
                 else throw std::runtime_error("双人搜索版本无效。");
                 continue;
             }
@@ -138,6 +195,11 @@ int main(int argc, char** argv) {
         uint32_t seed;
         if (!(std::cin>>count>>seed>>mode>>level>>size) || count<2 || count>4 || mode<0 || mode>2 || level<0 || level>(count==2?4:2) || size<0 || size>2000)
             throw std::runtime_error("无效的对局参数。");
+        if (budget.fullTurns + budget.deepActions + budget.deeperActions > 1)
+            throw std::runtime_error("只能指定一种搜索实验。");
+        if ((budget.fullTurns || budget.deepActions || budget.deeperActions || budget.horizon != DuelHorizon::Default) &&
+            (count != 2 || version != DuelSearch::V0_4 || level != 2))
+            throw std::runtime_error("深度实验只支持双人困难档 v0.4。");
         std::vector<int> history(size), maps, castles;
         for(int& index : history)
             if(!(std::cin>>index)) throw std::runtime_error("存档不完整。");
@@ -149,22 +211,17 @@ int main(int argc, char** argv) {
             for(int& cell : castles)
                 if(!(std::cin >> cell) || cell < (count == 2 ? -2 : -1) || cell >= 37)
                     throw std::runtime_error("城堡位置无效。");
-            // Resolve automatic sites before creating the live game, once per map.
-            std::array<int, 10> sites;
-            sites.fill(-1);
-            for (int i = 0; i < count; ++i) {
-                if (castles[i] != -2) continue;
-                int& site = sites[maps[i]];
-                if (site == -1) site = searchStartingCastle(maps[i]);
-                castles[i] = site;
-            }
         }
         State s=newGame(count,seed,maps,castles);
         std::vector<Entry> log;
         for(int index : history) play(s,legalActions(s),index,log);
-        int choice=mode?choose_action(s,level,budget,version):-1;
+        RootTrialStats stats;
+        auto* report = reportStats && mode ? &stats : nullptr;
+        const auto start = std::chrono::steady_clock::now();
+        int choice=mode?choose_action(s,level,budget,version,report):-1;
+        const auto elapsed = std::chrono::steady_clock::now() - start;
         if(mode==2 && choice>=0) play(s,legalActions(s),choice,log);
-        snapshot(std::cout,s,log,choice);
+        snapshot(std::cout,s,log,choice,report,std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
     } catch (const std::exception& e) {
         std::cout << "{\"error\":";
         quoted(std::cout,e.what());

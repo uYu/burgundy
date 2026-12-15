@@ -51,24 +51,19 @@ void preparePhase(State& s) {
     for (int& good : s.phaseGoods) good = draw(s.goodsBag);
 }
 
-void beginRound(State& s) {
+void beginRound(PublicState& s) {
     s.order = trackOrder(s);
     s.turnIndex = 0;
     s.active = s.order.front();
-    for (auto& p : s.players) {
-        for (int& die : p.dice) die = 1 + below(s.rng, 6);
-        p.used.fill(false);
-    }
-    s.whiteDie = 1 + below(s.rng, 6);
-    ++s.depotGoods[s.whiteDie - 1][s.phaseGoods[s.round - 1]];
+    for (auto& p : s.players) p.used.fill(false);
 }
 
-void endTurn(State& s) {
+bool endTurn(PublicState& s) {
     s.bought = false;
     s.effect = Effect::None;
     if (s.turnIndex + 1 < static_cast<int>(s.order.size())) {
         s.active = s.order[++s.turnIndex];
-        return;
+        return false;
     }
     if (s.round == 5) {
         for (auto& p : s.players) {
@@ -85,18 +80,18 @@ void endTurn(State& s) {
                 p.finalPoints = endPoints(p);
                 p.score += p.finalPoints.total();
             }
-            return;
+            return false;
         }
         ++s.phase;
         s.round = 1;
-        preparePhase(s);
     } else {
         ++s.round;
     }
     beginRound(s);
+    return true;
 }
 
-bool canBuy(const State& s) {
+bool canBuy(const PublicState& s) {
     const Player& p = s.players[s.active];
     if (s.bought || p.silver < 2) return false;
     if (!s.depots[6].empty()) return true;
@@ -129,7 +124,7 @@ bool allowedBonusTile(Effect effect, Color color) {
     }
 }
 
-void takeOptions(const State& s, int die, bool purchase, std::vector<Action>& out) {
+void takeOptions(const PublicState& s, int die, bool purchase, std::vector<Action>& out) {
     const Player& p = s.players[s.active];
     const int start = purchase && !p.knowledge[6] ? 6 : 0;
     const int end = purchase ? 7 : 6;
@@ -150,11 +145,12 @@ void takeOptions(const State& s, int die, bool purchase, std::vector<Action>& ou
     }
 }
 
-void placementOptions(const Player& p, int die, std::vector<Action>& out) {
+void placementOptions(const Player& p, int die, std::vector<Action>& out, const PlacementIndex& sites) {
     for (int t = 0; t < static_cast<int>(p.storage.size()); ++t) {
         const Tile& tile = p.storage[t];
-        for (int i = 0; i < static_cast<int>(p.estate.size()); ++i) {
-            if (!canPlaceTile(p, tile, i)) continue;
+        const auto cells = sites.open & sites.allowed(p, tile);
+        for (CellMask mask = cells; mask; mask &= mask - 1) {
+            const int i = firstCell(mask);
             int cost = placementWorkerCost(p, die, i);
             if (cost > p.workers) continue;
             Action a;
@@ -175,10 +171,10 @@ void saleOptions(const Player& p, int die, std::vector<Action>& out) {
     }
 }
 
-void regularOptions(const State& s, int die, std::vector<Action>& out) {
+void regularOptions(const PublicState& s, int die, std::vector<Action>& out, const PlacementIndex& sites) {
     const Player& p = s.players[s.active];
     takeOptions(s, die, false, out);
-    placementOptions(p, die, out);
+    placementOptions(p, die, out, sites);
     saleOptions(p, die, out);
     Action recruit;
     recruit.kind = Kind::Workers; recruit.die = die;
@@ -191,7 +187,7 @@ int bits(int n) {
     return count;
 }
 
-void shippingOptions(const State& s, std::vector<Action>& out) {
+void shippingOptions(const PublicState& s, std::vector<Action>& out) {
     const Player& p = s.players[s.active];
     int owned = 0;
     for (int g = 0; g < 6; ++g) if (p.goods[g]) owned |= 1 << g;
@@ -219,7 +215,7 @@ void shippingOptions(const State& s, std::vector<Action>& out) {
     }
 }
 
-PlacementPoints scoreRegion(State& s, Player& p, Color color, int cell) {
+PlacementPoints scoreRegion(PublicState& s, Player& p, Color color, int cell) {
     const auto& region = regions(p.map)[cell];
     for (int i : region) if (!p.estate[i]) return {};
     int size = region.size();
@@ -228,8 +224,8 @@ PlacementPoints scoreRegion(State& s, Player& p, Color color, int cell) {
     p.score += points.region;
     int c = colorIndex(color);
     if (s.bonusClaims[c] >= 2) return points;
-    for (int i = 0; i < static_cast<int>(p.estate.size()); ++i)
-        if (board(p.map)[i].color == color && !p.estate[i]) return points;
+    for (CellMask mask = boardIndex(p.map).colors[c]; mask; mask &= mask - 1)
+        if (!p.estate[firstCell(mask)]) return points;
     int place = ++s.bonusClaims[c];
     p.bonuses[c] = place;
     points.colorBonus = static_cast<int>(s.players.size()) + (place == 1 ? 3 : 0);
@@ -237,7 +233,7 @@ PlacementPoints scoreRegion(State& s, Player& p, Color color, int cell) {
     return points;
 }
 
-PlacementPoints placeTile(State& s, Player& p, const Action& a) {
+PlacementPoints placeTile(PublicState& s, Player& p, const Action& a) {
     Tile tile = p.storage[a.tile];
     p.storage.erase(p.storage.begin() + a.tile);
     p.estate[a.cell] = tile;
@@ -339,7 +335,40 @@ const std::array<std::vector<int>,37>& regions(int map) {
     return maps.at(map - 1);
 }
 
-std::vector<int> trackOrder(const State& s) {
+const BoardIndex& boardIndex(int map) {
+    static const auto maps = [] {
+        std::array<BoardIndex, 9> result{};
+        for (int id = 1; id <= 9; ++id) {
+            auto& index = result[id - 1];
+            const auto& cells = board(id);
+            const auto& groups = regions(id);
+            for (int i = 0; i < 37; ++i) {
+                index.colors[static_cast<int>(cells[i].color)] |= cellBit(i);
+                ++index.colorSize[static_cast<int>(cells[i].color)];
+                for (int n : neighbors()[i]) index.adjacent[i] |= cellBit(n);
+                index.head[i] = groups[i].front();
+                index.size[i] = static_cast<int>(groups[i].size());
+            }
+            for (int i = 0; i < 37; ++i) {
+                if (index.head[i] != i) continue;
+                BoardIndex::Region region{i, cells[i].color, {}};
+                CellMask reached = 0;
+                for (int n : groups[i]) reached |= cellBit(n);
+                for (int n : groups[i]) index.region[n] = reached;
+                for (CellMask& layer : region.within) {
+                    for (CellMask mask = reached; mask; mask &= mask - 1)
+                        reached |= index.adjacent[firstCell(mask)];
+                    layer = reached;
+                }
+                index.groups.push_back(region);
+            }
+        }
+        return result;
+    }();
+    return maps.at(map - 1);
+}
+
+std::vector<int> trackOrder(const PublicState& s) {
     std::vector<int> result(s.players.size());
     std::iota(result.begin(), result.end(), 0);
     std::sort(result.begin(), result.end(), [&](int a, int b){
@@ -362,7 +391,7 @@ State newGame(int count, std::uint32_t seed, const std::vector<int>& maps,
     s.bags = supply();
     for (auto& bag : s.bags) shuffle(bag, s.rng);
     for (int g = 0; g < 6; ++g)
-        for (int n = 0; n < 7; ++n) s.goodsBag.push_back(g);
+        for (int n = 0; n < goodsPerType; ++n) s.goodsBag.push_back(g);
     shuffle(s.goodsBag, s.rng);
     int first = below(s.rng, count);
     for (int pos = 0; pos < count; ++pos) {
@@ -371,6 +400,7 @@ State newGame(int count, std::uint32_t seed, const std::vector<int>& maps,
         p.map = maps.empty() ? 1 : maps[seat];
         const auto& cells = board(p.map);
         int start = castles.empty() ? -1 : castles[seat];
+        if (start == -2 && count == 2) start = expertCastleStarts(p.map)[pos];
         if (start == -1) {
             if (p.map == 1) {
                 auto center = std::find_if(cells.begin(), cells.end(), [](const Cell& c){ return !c.q && !c.r; });
@@ -390,50 +420,78 @@ State newGame(int count, std::uint32_t seed, const std::vector<int>& maps,
         for (int i = 0; i < 3; ++i) ++p.goods[draw(s.goodsBag)];
     }
     s.trackClock = count;
-    preparePhase(s);
     beginRound(s);
+    revealRound(s);
     return s;
 }
 
-std::vector<Action> legalActions(const State& s) {
+std::vector<Action> legalActions(const PublicState& s) {
     std::vector<Action> out;
-    if (s.finished) return out;
+    legalActions(s, out);
+    return out;
+}
+
+void legalActions(const PublicState& s, std::vector<Action>& out) {
+    if (s.finished) { out.clear(); return; }
+    const auto& p = s.players[s.active];
+    PlacementIndex sites(boardIndex(p.map));
+    if (!p.storage.empty() && (s.effect == Effect::None || s.effect == Effect::Castle || s.effect == Effect::CityHall)) {
+        for (int i = 0; i < 37; ++i)
+            if (p.estate[i]) sites.add(i, *p.estate[i]);
+    }
+    legalActions(s, out, sites);
+}
+
+void legalActions(const PublicState& s, std::vector<Action>& out, const PlacementIndex& sites) {
+    out.clear();
+    if (s.finished) return;
     const auto& p = s.players[s.active];
     switch (s.effect) {
-        case Effect::Castle: regularOptions(s, -1, out); return out;
-        case Effect::Ship: shippingOptions(s, out); return out;
-        case Effect::CityHall: placementOptions(p, -1, out); break;
+        case Effect::Castle: regularOptions(s, -1, out, sites); return;
+        case Effect::Ship: shippingOptions(s, out); return;
+        case Effect::CityHall: placementOptions(p, -1, out, sites); break;
         case Effect::Warehouse: saleOptions(p, -1, out); break;
         case Effect::Workshop:
         case Effect::Market:
         case Effect::Church: takeOptions(s, -1, false, out); break;
         case Effect::None:
             for (int die = 0; die < 2; ++die)
-                if (!p.used[die]) regularOptions(s, die, out);
+                if (!p.used[die]) regularOptions(s, die, out, sites);
             if (canBuy(s)) takeOptions(s, -1, true, out);
             if (p.used[0] && p.used[1]) out.push_back(Action{Kind::End});
-            return out;
+            return;
     }
     out.push_back(Action{Kind::Skip});
-    return out;
 }
 
-PlacementPoints applyActionEffects(State& s, const Action& a) {
-    if (a.kind == Kind::End) return {};
+static void spendDie(PublicState& s, const Action& a) {
     Player& p = s.players[s.active];
     if (a.die >= 0) p.used[a.die] = true;
     p.workers -= a.workers;
     s.effect = Effect::None;
+}
+
+void receiveTile(PublicState& s, const Action& a, const Tile& tile) {
+    spendDie(s, a);
+    auto& p = s.players[s.active];
+    if (a.discard >= 0) p.storage[a.discard] = tile;
+    else p.storage.push_back(tile);
+    if (a.kind == Kind::Buy) { p.silver -= 2; s.bought = true; }
+}
+
+PlacementPoints applyActionEffects(PublicState& s, const Action& a) {
+    if (a.kind == Kind::End) return {};
+    if (a.kind == Kind::Take || a.kind == Kind::Buy) {
+        auto& depot = s.depots[a.depot];
+        receiveTile(s, a, depot[a.tile]);
+        depot.erase(depot.begin() + a.tile);
+        return {};
+    }
+    spendDie(s, a);
+    Player& p = s.players[s.active];
     switch (a.kind) {
         case Kind::Take:
-        case Kind::Buy: {
-            auto& depot = s.depots[a.depot];
-            if (a.discard >= 0) p.storage[a.discard] = depot[a.tile];
-            else p.storage.push_back(depot[a.tile]);
-            depot.erase(depot.begin() + a.tile);
-            if (a.kind == Kind::Buy) { p.silver -= 2; s.bought = true; }
-            break;
-        }
+        case Kind::Buy: break; // handled above
         case Kind::Place: return placeTile(s, p, a);
         case Kind::Sell:
             p.score += p.goods[a.good] * static_cast<int>(s.players.size());
@@ -462,18 +520,27 @@ PlacementPoints applyActionEffects(State& s, const Action& a) {
     return {};
 }
 
-void apply(State& s, const Action& a) {
-    if (a.kind == Kind::End) { endTurn(s); return; }
+bool applyBeforeReveal(PublicState& s, const Action& a) {
+    if (a.kind == Kind::End) return endTurn(s);
     applyActionEffects(s, a);
     const auto& p = s.players[s.active];
-    if (s.effect == Effect::None && p.used[0] && p.used[1] && !canBuy(s)) endTurn(s);
+    if (s.effect != Effect::None || !p.used[0] || !p.used[1] || canBuy(s)) return false;
+    return endTurn(s);
+}
+
+void revealRound(State& s) {
+    if (s.round == 1) preparePhase(s);
+    for (auto& p : s.players)
+        for (int& die : p.dice) die = 1 + below(s.rng, 6);
+    s.whiteDie = 1 + below(s.rng, 6);
+    ++s.depotGoods[s.whiteDie - 1][s.phaseGoods[s.round - 1]];
+}
+
+void apply(State& s, const Action& a) {
+    if (applyBeforeReveal(s, a)) revealRound(s);
 }
 
 FinalPoints endPoints(const Player& p) {
-    FinalPoints points;
-    points.silver = p.silver;
-    points.workers = p.workers / 2;
-    points.goods = std::accumulate(p.goods.begin(), p.goods.end(), 0);
     std::array<int,9> buildings{};
     std::array<bool,5> animals{};
     for (const auto& tile : p.estate) {
@@ -481,16 +548,24 @@ FinalPoints endPoints(const Player& p) {
         if (tile->color == Color::Pasture) animals[tile->kind] = true;
         if (tile->color == Color::Building) ++buildings[tile->kind];
     }
+    return endPoints(p, buildings, std::count(animals.begin(), animals.end(), true));
+}
+
+FinalPoints endPoints(const Player& p, const std::array<int, 9>& buildings, int animalTypes) {
+    FinalPoints points;
+    points.silver = p.silver;
+    points.workers = p.workers / 2;
+    points.goods = std::accumulate(p.goods.begin(), p.goods.end(), 0);
     if (p.knowledge[15]) points.knowledge += 3 * countTypes(p.sold);
     for (int k = 16; k <= 23; ++k)
         if (p.knowledge[k]) points.knowledge += 4 * buildings[scoringBuilding(k)];
-    if (p.knowledge[24]) points.knowledge += 4 * std::count(animals.begin(), animals.end(), true);
+    if (p.knowledge[24]) points.knowledge += 4 * animalTypes;
     if (p.knowledge[25]) points.knowledge += std::accumulate(p.sold.begin(), p.sold.end(), 0);
     if (p.knowledge[26]) points.knowledge += 2 * countTypes(p.bonuses);
     return points;
 }
 
-std::vector<int> ranking(const State& s) {
+std::vector<int> ranking(const PublicState& s) {
     // The German original awards ties to the duchy with MORE empty spaces.
     auto order = trackOrder(s);
     std::reverse(order.begin(), order.end());

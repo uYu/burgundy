@@ -92,6 +92,17 @@ const std::vector<Cell>& board(int map) {
     return maps[map - 1];
 }
 
+std::array<int, 2> expertCastleStarts(int map) {
+    // Most frequent BGA expert picks, first / second, in the UI's 1-based numbering.
+    // Original board 2 is BGA board 10. https://www.youtube.com/watch?v=y3i2xqCJHQ0
+    static constexpr std::array<std::array<int, 2>, 9> starts{{
+        {19, 19}, {22, 22}, {33, 33}, {24, 14}, {32, 32},
+        {19,  3}, {35, 35}, {32,  6}, {35, 21}
+    }};
+    const auto& cells = starts.at(map - 1);
+    return {cells[0] - 1, cells[1] - 1};
+}
+
 std::array<std::vector<Tile>, 7> supply() {
     std::array<std::vector<Tile>, 7> bags;
     auto add = [&](Tile tile, int regular, int black) {
