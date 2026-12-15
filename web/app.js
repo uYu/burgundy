@@ -868,9 +868,12 @@ function newGame() {
         )
         .join('') +
       '</select></label><label id="duel-version">双人困难搜索<select name="duelSearch">' +
+      '<option value="v0.4-deeper">v0.4 · 逐动作加深（复用骰局）</option>' +
       '<option value="v3">V3 · 两轮搜索</option>' +
       '<option value="v0.4">v0.4 · 四轮推演</option>' +
-      '<option value="v0.5">v0.5 · 候选复核</option></select></label>' +
+      '<option value="v0.5">v0.5 · 候选复核</option>' +
+      '<option value="v0.6">v0.6 · 预备区估值</option>' +
+      '<option value="v0.7">v0.7 · 随机分支渐进扩展</option></select></label>' +
       (s
         ? '<label>公国设置<select name="mapMode"><option value="standard">标准 · 一号公国</option><option value="custom">进阶 · 自选公国与城堡</option></select></label><div id="map-setup"></div>'
         : '') +
@@ -882,7 +885,7 @@ function newGame() {
       '</button></form>',
   )
   const form = document.querySelector('#new-form')
-  form.duelSearch.value = g?.duelSearch ?? 'v0.4'
+  form.duelSearch.value = g?.duelSearch ?? 'v0.4-deeper'
   const mapConfig = Array.from({ length: 4 }, (_, i) => ({
     id: g?.maps?.[i] || 1,
     castle: g?.autoStarts?.[i] ? -2 : g?.castles?.[i],
@@ -890,7 +893,7 @@ function newGame() {
   const hardDuel = () => +form.count.value === 2 && +form.level.value === 2
   function startFor(m, seat) {
     if (m.castle === -2 && +form.count.value !== 2) return -1
-    const auto = hardDuel() && ['v0.4', 'v0.5'].includes(form.duelSearch.value) && seat >= +form.humans.value
+    const auto = +form.count.value === 2 && seat >= +form.humans.value
     return m.castle ?? (auto ? -2 : -1)
   }
   function setupMaps() {
@@ -906,6 +909,7 @@ function newGame() {
       .map((m, seat) => {
         const cells = s.boards[m.id - 1]
         const start = startFor(m, seat)
+        const [first, second] = start === -2 ? s.expertStarts[m.id - 1] : []
         const options = cells
           .flatMap((v, i) =>
             v[3] === 0
@@ -944,19 +948,22 @@ function newGame() {
           '</select></label><div class="setup-map" aria-label="选择起始城堡">' +
           cells
             .map(([q, r, d, c], i) => {
-              const auto = start === -1 && m.id === 1 && q === 0 && r === 0
+              const center = start === -1 && m.id === 1 && q === 0 && r === 0
+              const order = first !== second && (i === first ? '先' : i === second ? '后' : '')
+              const marked = start === i || center || i === first || i === second
+              const hint = order ? '（' + order + '手）' : ''
               return (
                 '<button type="button" title="第 ' +
                 (i + 1) +
                 ' 格 · ' +
                 d +
-                ' 点" aria-label="第 ' +
+                ' 点' + hint + '" aria-label="第 ' +
                 (i + 1) +
                 ' 格，' +
                 colors[c] +
                 '，' +
                 d +
-                ' 点" data-start="' +
+                ' 点' + hint + '" data-start="' +
                 seat +
                 ':' +
                 i +
@@ -965,13 +972,13 @@ function newGame() {
                 ' class="c' +
                 c +
                 ' ' +
-                (start === i || auto ? 'selected' : '') +
+                (marked ? 'selected' : '') +
                 '" style="left:' +
                 (50 + (q + r / 2) * 14.2857) +
                 '%;top:' +
                 (50 + r * 13.63636) +
                 '%">' +
-                (start === i || auto ? '★' : c === 0 ? d : '') +
+                (marked ? order || '★' : c === 0 ? d : '') +
                 '</button>'
               )
             })
@@ -982,7 +989,7 @@ function newGame() {
           (m.id === 1 ? '默认 · 中央城堡' : '随机城堡格') +
           '</option>' +
           (+form.count.value === 2
-            ? `<option value="-2" ${start === -2 ? 'selected' : ''}>AI 模拟选址</option>`
+            ? `<option value="-2" ${start === -2 ? 'selected' : ''}>高手选址 · 按先后手</option>`
             : '') +
           options +
           '</select></label></div>'
@@ -1060,7 +1067,7 @@ function newGame() {
     try {
       const next = await request(config)
       if (config.castles?.includes(-2)) {
-        // Persist the actual sites so replay never reruns the opening search.
+        // Keep replays stable if the expert picks change in a later version.
         config.autoStarts = config.castles.map((cell) => cell === -2)
         config.castles = config.castles.map((cell, i) =>
           cell === -2 ? next.players[i].estate.findIndex(Boolean) : cell,

@@ -4,7 +4,7 @@
 
 ## 启动
 
-需要 Node.js 18 或更新版本，以及支持 C++17 的 GCC 或 Clang。macOS 可使用 Xcode Command Line Tools。项目没有 npm 第三方依赖。
+需要 Node.js 18 或更新版本，以及支持 C++17 的 GCC 或 Clang。原生引擎默认使用 `-O3`，不启用 `-ffast-math`。macOS 可使用 Xcode Command Line Tools。项目没有 npm 第三方依赖。
 
 ```sh
 npm run dev
@@ -55,7 +55,7 @@ npm test
 
 - `cpp/data.cpp` 定义版图、地块分池、货仓组合及板块说明。
 - `cpp/game.cpp` 枚举合法动作并推进状态。网页上的选择、AI 搜索和逐步回看均经这套规则校验。
-- 休闲档会在局面估分上加入扰动，标准档比较本回合的候选走法。困难档使用信息集蒙特卡洛树搜索（ISMCTS），每次选招的搜索预算为 1 秒，只有一个可选动作时立即返回。双人困难档默认使用 v0.4，三至四人局沿用 V1。休闲、标准和困难档的「行动建议」均调用困难档，两个模型档的提示调用本档。点击建议会执行页面显示的那一步。
+- 休闲档会在局面估分上加入扰动，标准档比较本回合的候选走法。困难档使用信息集蒙特卡洛树搜索（ISMCTS），每次选招的搜索预算为 1 秒，只有一个可选动作时立即返回。网页双人困难新局默认使用 v0.4 逐动作加深版，三至四人局沿用 V1。休闲、标准和困难档的「行动建议」均调用困难档，两个模型档的提示调用本档。点击建议会执行页面显示的那一步。
 - 搜索保留桌面上已经公开的骰子、货仓和本阶段的五件货物，重新抽样未揭晓的骰子和袋中顺序。同一条行动路线在出现相同公开结果时共享搜索统计，揭晓不同骰面或新市场时分支。搜索先尝试启发式评分较高的动作，随后逐步扩大候选范围。
 - `cpp/bridge.cpp` 按种子、版图设置和行动序列重建局面，输出公开状态。模型权重随本地 C++ 引擎编译，游戏可离线运行。
 - `tests/native.cpp` 核对边界规则、搜索的信息隔离和 21 场完整比赛。`tests/bridge.mjs` 验证提示不改变棋局、行动序列可还原、自选开局和全部板块图片。
@@ -71,16 +71,27 @@ npm test
 | V3 | 在 V2 的基础上，按模拟轮次刚揭晓的骰子和市场，估计先手争夺同一块地的收益、颜色奖励、知识的后续得分和预备区地块的建造成本。终局只看实际结算。 |
 | v0.4 | 在 V3 的树搜索之后，让双方按快速策略再走两轮。平均第二轮和第四轮结束时的预估分差，若能走到终局则只用实际分差。每次模拟更耗时，相同时间内能探索的分支也会减少。 |
 | v0.5（实验） | 沿用 v0.4 的四轮估分，整回合选招时也考虑区域连接成本。把最后约三分之一的时间用于比较最多四个候选，每组使用相同的骰子与补货。 |
+| v0.6（实验） | 沿用 v0.4 的搜索，只调整树外快速选招对预备区的估值。地块暂无落点时，检查能否先铺一块地将它接入庄园。 |
+| v0.7（实验） | 沿用 v0.4 的估值和四轮推演，逐步增加每条走法的随机样本数，均衡复用下一轮的公开骰子和市场。 |
 
 v0.4 评估未完成区域时，从全部已建格出发计算最短连接距离，把中途需铺的格数加上区内空格数，估算还要建几次。剩余轮数偏少或公开信息能推断的同色地块数量上限不足时，降低未完工区域的估值。先手、补货和组合收益通过实际模拟双方行动体现。没有为具体地图、起点或知识编号新增优先级。
 
 v0.5 在前 21 轮把搜索分为两步。首先让最多 12 个候选依次试走最多 8 组相同的随机场景，再按原有树搜索分配余下的初选时间。然后按访问次数选出最多四个候选，初选平均分差各折算为 12 次样本。复核时每组随机场景都让所有入选动作各走一次，按累计分差选招。时间到时只用完整的组，如果一组都没完成就保留初选结果。第 22 轮起四轮推演已覆盖终局，直接沿用 v0.4。两版都在估值时用 `endPoints` 计算已满足条件的知识分，后续建造、卖货等行动会更新该项。计分知识没有独立推演或额外加权。
 
-在「新对局」选择双人、困难，可切换 V3、v0.4 或 v0.5。选择「进阶 · 自选公国与城堡」后，v0.4 和 v0.5 对手默认使用「AI 模拟选址」，也可点选具体起点。选址只读公国编号，用 64 个独立于实战的固定种子，在同图上比较四个起点。每个种子都与同一参照起点换座，用快速策略打到终局，按平均分差选址。双方起点相同时两局分差相抵，可以跳过。存档记录选定的格子。标准开局仍用一号图中央城堡。
+v0.6 只看已有库存和公开市场。若中间地块已在预备区，未来落点按直接落点估值的 2/3 计。若还要从市场拿取中间地块，按 1/2 计。折扣依据通常需要的拿取和铺设次数，保留原有等待值作为下限。多块地仍需避开相同的目标格和同城重名建筑。此改动只影响模拟时双方的整回合规划和逐步贪心，根节点、树内排序、叶节点评分与结算沿用 v0.4。
 
-V2 至 v0.5 在第 25 轮直接用 Alpha-Beta 求解最终分差，同分按游戏破平顺序处理。若用完本步时间预算的 80% 仍无法证明最优走法，就用余下时间运行 ISMCTS。求解期间同一玩家的连续动作保持相同的最大化或最小化方向。第 24 轮的模拟会走到双方完成第 25 轮结算。
+在「新对局」选择双人、困难，未指定过搜索策略时默认选择「v0.4 · 逐动作加深（复用骰局）」，可切回原版 v0.4、V3、v0.5、v0.6 或 v0.7。沿用存档时保留原先明确选择的策略。命令行没有额外参数时仍使用原版 v0.4。双人局选择「进阶 · 自选公国与城堡」后，各难度的 AI 默认采用「高手选址 · 按先后手」。预览图用「先」「后」标出两个起点，位置相同时显示 ★。也可点选城堡格手动指定。标准开局仍用一号图中央城堡。
 
-原生调用可以向 `choose_action` 的第四个参数传入 `DuelSearch::V1` 至 `DuelSearch::V0_5`，命令行用 `--duel-search v1|v2|v3|v0.4|v0.5`。该选项只影响双人困难档。双人自选开局可在桥接输入的起点数组中使用 `-2` 请求模拟选址，`-1` 保留原来的默认选择。已有模型实验的原版搜索对手、教师和价值估计基准仍使用 V1。
+第一版选址策略按 [Oli Helm 汇总的 BGA 高手选址率](https://www.youtube.com/watch?v=y3i2xqCJHQ0&t=56s)，固定选用相应庄园和初始顺位下最常用的起点。下表使用界面格号，经典版 2 号对应 BGA 10 号。确定先手后直接查表，不读取骰子或供给，也不额外抽随机数。存档保留实际格号。
+
+| 庄园 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 先手 | 19 | 22 | 33 | 24 | 32 | 19 | 35 | 32 | 35 |
+| 后手 | 19 | 22 | 33 | 14 | 32 | 3 | 35 | 6 | 21 |
+
+V2 至 v0.7 在第 25 轮直接用 Alpha-Beta 求解最终分差，同分按游戏破平顺序处理。若用完本步时间预算的 80% 仍无法证明最优走法，就用余下时间运行 ISMCTS。求解期间同一玩家的连续动作保持相同的最大化或最小化方向。第 24 轮的模拟会走到双方完成第 25 轮结算。
+
+原生调用可以向 `choose_action` 的第四个参数传入 `DuelSearch::V1` 至 `DuelSearch::V0_7`，命令行用 `--duel-search v1|v2|v3|v0.4|v0.5|v0.6|v0.7`。该选项只影响双人困难档。双人自选开局可在桥接输入的起点数组中使用 `-2` 请求高手选址，`-1` 保留原来的默认选择。显式传入的格号从 0 开始。已有模型实验的原版搜索对手、教师和价值估计基准仍使用 V1。
 
 ## 双人价值模型
 
@@ -118,6 +129,40 @@ CUDA_VISIBLE_DEVICES=2 python3 scripts/run-value-job.py \
 
 [2026 年 12 月双人搜索实验报告](docs/duel-search-2026-12-14.md) 汇总了版本对测、每步预算、九项得分和城堡选址的结果。
 
+[双人 v0.4 搜索提速与树深](docs/duel-search-speed-2026-12-15.md) 对比了 75 个旧局面在固定模拟次数和每步 1 秒下的表现。
+
+[逐动作加深搜索的 CPU 开销与两盘 2 秒自对局](docs/duel-deeper-cpu-2026-12-15.md) 记录了九张地图的预处理、147 个固定局面回归和两盘完整对局的调用栈分析。
+
+[双人搜索深度实验](docs/duel-horizon-2026-12-15.md) 分开测试了树内轮数上限、推演到当前阶段结束、固定六轮和 v0.7 的随机抽样。
+
+[双人整回合搜索实验](docs/duel-turns-2026-12-15.md) 在相同的 75 个局面上，按完成的玩家回合数比较逐动作和整回合两种搜索树。
+
+[双人真人同图统计](docs/duel-human-opponents-2026-12-15.md) 按对手赛前等级分比较高手的终局得分，并核对同一名高手在同一张图上的表现。
+
+用 `--search-stats` 查看单步搜索的吞吐和树深。以下命令以种子 135 的双人开局为例，只计算建议。要固定工作量，可将 `--budget-ms 1000` 换成 `--fixed-simulations 2048`。
+
+```sh
+npm run build
+echo '2 135 1 2 0 0' | build/burgundy --duel-search v0.4 --budget-ms 1000 --search-stats \
+  | node -p "JSON.parse(require('node:fs').readFileSync(0, 'utf8')).searchStats"
+```
+
+`elapsedUs` 只计选招耗时，单位为微秒。`simulations` 是完成的模拟次数。`treeActions / simulations` 是平均树深，`maxTreeDepth` 是最深路径。根动作和树内强制动作各算一步，树外模拟不计。`opponentPaths` 和 `nextRoundPaths` 分别统计树内至少选过一次对手动作、至少选过一次后续轮动作的模拟次数。强制行动或终局直接求解可能使模拟次数为零，此时不计算比例。
+
+双人困难档 v0.4 可额外指定 `--duel-horizon tree4`、`--duel-horizon phase` 或 `--duel-horizon six`。三种实验都允许树搜索延伸至推演终点，终点分别为第 4 小轮、至少 4 小轮且走完当前阶段、第 6 小轮。计入当前小轮，若提前终局则按实分计算。不加该参数沿用两轮树搜索加两轮快速推演。
+
+双人困难档 v0.4 可加 `--duel-turns`，让树中双方每次选择一个玩家回合的完整走法。可与 `--duel-horizon tree4` 合用。每个节点用宽度 6 的束搜索生成候选，必要时还会保留首次推演走过的方案。命令行仍返回首步，开启统计后 `turnPlan` 给出整套方案的逐步合法动作索引。回合中途开始搜索时只规划剩余动作。默认仍按单个动作搜索。
+
+两种搜索都用 `turnDepthCounts[d]` 统计在树内走完 d 个玩家回合的模拟次数。`nextRoundTurnDepthCounts` 只计算起始小轮之后完成的回合，`opponentTurnPaths` 统计走完至少一个对手回合的模拟次数。两人各行动一回合算一个小轮。自动结束回合不会多计一次动作。
+
+双人困难档 v0.4 可选 `--duel-deep`，沿用逐动作搜索，允许树内进入第 3、4 小轮。合并同一玩家新掷两颗骰子顺序互换的结果，保持根节点的候选范围，降低内部节点引入新动作的速度。该选项与 `--duel-turns` 互斥。用 `branchingDecisions / simulations` 计算排除单选节点的平均决策深度。
+
+双人困难档 v0.4 还可选 `--duel-deeper`，允许在同一条路径上重复搜索部分已抽到的骰子和市场组合，每四次抽样至少保留一次独立抽样。每次复用只固定这一次公开结果，后续随机性重新采样。三个选项 `--duel-deeper`、`--duel-deep` 和 `--duel-turns` 只能选一个。详见[逐动作搜索与随机结果复用实验](docs/duel-deeper-2026-12-15.md)。
+
+`nextRoundDepthCounts[d]` 统计离开当前小轮后又在树里走了 d 步的模拟次数。其中下一轮第一步为强制动作、首次尝试自主动作的次数分别见 `nextRoundForced` 和 `nextRoundNewMoves`。`thirdRoundPaths` 统计树内进入第 3 小轮的次数。`treePhaseEnds` 和 `simulatedPhaseEnds` 分别统计在树内走完当前阶段、包含快速推演后走完当前阶段的次数。
+
+`rootMoves` 与 `rootVisited` 分别是根节点去重后的候选数、至少访问一次的候选数。`reusedReveals` 统计整条路径上主动复用公开结果的总次数，可能超过模拟数。`firstReplays` 只统计进入下一小轮时的复用。`nextRoundTurnDepthCounts` 下标至少为 2 的计数之和表示在树内走完下一小轮的次数，其中双方都曾在试过至少两种走法的节点重选已有走法的次数见 `nextRoundCompared`。
+
 运行 `npm run monitor`，打开[实时记分牌](http://127.0.0.1:5174/)。新比赛默认对比 v0.4 和 V3，双方每步各有 1 秒，在九张随机地图上使用 18 个种子，每个种子交换一次座位，共 36 局。大局比分按胜场统计，本局折线显示 25 轮累计得分，纵轴为 0–250 分，第 25 轮包含终局结算。在走势图旁选择已完赛的局号即可回看。
 
 ```sh
@@ -128,9 +173,79 @@ npm run monitor -- --match v0.4-vs-v3 --maps random --first-seed 120001 --games 
 npm run monitor -- --match v0.4-vs-v1 --maps random --first-seed 120001 --games 36
 ```
 
-v0.4 和 v0.5 对测默认采用 `--maps random`，其余对测默认采用 `--maps standard`。随机模式每 18 局覆盖九张图，每张图的四个起点不重复抽取直到用完。每对换座局的双方共用地图和起点，方便单独比较走棋。相同首个种子可复现地图顺序和城堡位置。标准模式固定一号图中央。
+v0.4 至 v0.7 对测默认采用 `--maps random`，其余对测默认采用 `--maps standard`。随机模式每 18 局覆盖九张图，每张图的四个起点不重复抽取直到用完。每对换座局的双方共用地图和起点，方便单独比较走棋。相同首个种子可复现地图顺序和城堡位置。标准模式固定一号图中央。
 
 各版本对测都可加 `--simulations 1024` 让双方每步最多运行 1,024 次模拟，另设 30 秒安全上限。强制动作和最后一轮的确定性求解可以提前结束。固定模拟数适合比较每次推演的效果，等时赛能反映实际思考成本。两种预算应分别统计。旧版 V1 的 1 秒与 96 次模拟对比仍可用 `--match mcts-budgets` 启动。
+
+### 逐动作加深版对原版 v0.4
+
+[逐动作加深实验报告](docs/duel-deep-2026-12-15.md) 同时记录了固定局面的决策深度和两种时间预算下的换座赛结果。
+
+左侧加深版分别给 1 秒、2 秒，右侧原版固定 1 秒。两组用相同的种子、地图、城堡和座位顺序。下列命令中的并发数适用于 10 核机器。可以降低 `--jobs`。用同样的目录和参数可接续中断的比赛。
+
+```sh
+node scripts/duel-series.mjs --match v0.4-deep-1s-vs-v0.4 --dir build/duel-deep-20261215/1s --first-seed 190001 --games 18 --jobs 4
+node scripts/duel-series.mjs --match v0.4-deep-2s-vs-v0.4 --dir build/duel-deep-20261215/2s --first-seed 190001 --games 18 --jobs 6
+```
+
+要测试复用随机结果的版本，选择 `v0.4-deeper-1s-vs-v0.4` 或 `v0.4-deeper-2s-vs-v0.4`，并为每组指定单独的 `--dir`。右侧仍为原版 v0.4 每步 1 秒。
+
+可分别启动[加深 1 秒记分牌](http://127.0.0.1:5183/)和[加深 2 秒记分牌](http://127.0.0.1:5184/)。
+
+```sh
+npm run monitor -- --live-dir build/duel-deep-20261215/1s --port 5183
+npm run monitor -- --live-dir build/duel-deep-20261215/2s --port 5184
+```
+
+### 高手选址对随机选址
+
+双方都用 v0.4 的 `--duel-deeper` 逐动作搜索，每步各 1 秒。左侧使用游戏内的高手选址预设，按地图和开局先后手确定城堡格。右侧从该图的四个城堡格中按乱序轮换抽取，一号图也参与抽取。两边抽到同一格时仍保留该局。换座后保持地图、种子和随机方的格号，高手方按新的行动顺位选址。抽签独立于游戏内的骰子和供给。
+
+每局存档中的 `castles` 按座位记录两个实际起点，格号从 0 开始。记分牌按选址策略显示双方的格号，从 1 开始。复测命令及分项结果见[城堡选址对照报告](docs/duel-castles-2026-12-15.md)。
+
+```sh
+node scripts/duel-series.mjs --match v0.4-deeper-castles --dir build/duel-castles-20261215/1s-76 --first-seed 210001 --games 76 --jobs 10
+npm run monitor -- --live-dir build/duel-castles-20261215/1s-76 --port 5187
+```
+
+### 高手选址下逐动作加深版 2 秒对 1 秒
+
+双方同用 v0.4 的 `--duel-deeper`，按游戏内高手预设选址。左侧每步 2 秒，右侧 1 秒。每个种子交换一次座位，棋盘和按先后手分配的起点保持不变。只使用限时预算。详见[两种预算的换座赛报告](docs/duel-deeper-budgets-2026-12-15.md)。
+
+```sh
+node scripts/duel-series.mjs --match v0.4-deeper-expert-budgets --dir build/duel-deeper-budgets-20261215/2s-1s --first-seed 210001 --games 76 --jobs 10
+npm run monitor -- --live-dir build/duel-deeper-budgets-20261215/2s-1s --port 5188
+```
+
+### v0.4 整回合对逐动作，每步各 1 秒
+
+左侧为整回合，右侧为逐动作。双方都用 `--duel-horizon tree4`，仅左侧加 `--duel-turns`。每次决策只执行首步，下一步重新搜索。共 18 个随机开局，每张地图选两个不同的初始城堡，每个开局换座打两局。
+
+分别启动并行比赛与[本地实时记分牌](http://127.0.0.1:5182/)。第一条命令可以接续原赛程，独立比赛请另选目录。每局文件在本地保留逐步搜索计数，记分牌只读取比赛进度与得分。
+
+```sh
+node scripts/duel-series.mjs --match v0.4-turns-vs-v0.4 --dir build/duel-turns-vs-v0.4-20261215 --games 36 --first-seed 180001 --jobs 9
+npm run monitor -- --live-dir build/duel-turns-vs-v0.4-20261215 --port 5182
+```
+
+### v0.7 对 v0.4，固定模拟次数
+
+并行换座赛可以指定每步模拟次数。省略 `--simulations` 时两个版本各用 1 秒。不同预算使用各自的存档目录。
+
+```sh
+node scripts/duel-series.mjs --match v0.7-vs-v0.4 --dir build/duel-v0.7-vs-v0.4 --games 72 --first-seed 170001 --simulations 2048
+```
+
+### v0.6 对 v0.4，每步各 1 秒
+
+首轮实验在 35 组完整换座后停止，v0.6 为 34 胜 36 负。详见[对测与建筑奖励复盘](docs/duel-search-2026-12-15.md)。下方命令会接续原赛程，独立实验请另选目录。
+
+九张图各 18 个开局，每个开局换座打两局。在两个终端分别运行比赛与[记分牌](http://127.0.0.1:5180/)。中断后使用相同的比赛命令可以续跑。
+
+```sh
+node scripts/duel-series.mjs --match v0.6-vs-v0.4 --dir build/duel-v0.6-vs-v0.4-20261215 --games 324 --first-seed 160001
+npm run monitor -- --live-dir build/duel-v0.6-vs-v0.4-20261215 --port 5180
+```
 
 ### v0.5 对 v0.4，每步各 1 秒
 
@@ -168,7 +283,7 @@ npm run monitor -- --match value-vs-mcts --first-seed 6000100 --games 20 --resum
 
 ```sh
 mkdir -p build/graph-pilot
-c++ -std=c++17 -O2 -Icpp scripts/graph-game.cpp cpp/data.cpp cpp/game.cpp cpp/search.cpp cpp/value_model.cpp cpp/value_features.cpp -o build/graph-pilot/game
+c++ -std=c++17 -O3 -Icpp scripts/graph-game.cpp cpp/data.cpp cpp/game.cpp cpp/search.cpp cpp/value_model.cpp cpp/value_features.cpp -o build/graph-pilot/game
 python3 scripts/graph-data.py build/graph-pilot/game build/graph-pilot/data --games 152
 python3 scripts/graph-policy.py train --engine build/graph-pilot/game --data build/graph-pilot/data --out build/graph-pilot/results --device cuda --epochs 8
 python3 scripts/graph-policy.py arena --engine build/graph-pilot/game --out build/graph-pilot/results --games 48

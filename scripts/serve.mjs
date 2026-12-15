@@ -33,7 +33,8 @@ function queryEngine(body) {
     !integer(seed, 0, 4294967295) ||
     !integer(mode, 0, 2) ||
     !integer(level, 0, count === 2 ? 4 : 2) ||
-    (duelSearch !== undefined && (count !== 2 || !['v1', 'v2', 'v3', 'v0.4', 'v0.5', 'v4'].includes(duelSearch))) ||
+    (duelSearch !== undefined && (count !== 2 || !['v1', 'v2', 'v3', 'v0.4', 'v0.4-deeper', 'v0.5', 'v0.6', 'v0.7', 'v4'].includes(duelSearch))) ||
+    (duelSearch === 'v0.4-deeper' && level !== 2) ||
     !Array.isArray(history) ||
     history.length > 2000 ||
     !history.every((n) => integer(n, 0, 100000))
@@ -56,10 +57,13 @@ function queryEngine(body) {
     [count, seed, mode, level, history.length, ...history, ...config].join(
       ' ',
     ) + '\n'
+  const searchArgs = duelSearch === 'v0.4-deeper'
+    ? ['--duel-search', 'v0.4', '--duel-deeper']
+    : duelSearch ? ['--duel-search', duelSearch] : []
   return new Promise((resolve, reject) => {
     const child = execFile(
       binary,
-      duelSearch ? ['--duel-search', duelSearch] : [],
+      searchArgs,
       { timeout: 20000, maxBuffer: 8 * 1024 * 1024 },
       (error, stdout) => {
         if (error) {

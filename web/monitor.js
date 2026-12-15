@@ -127,10 +127,13 @@ function render(data) {
   setText(byId('series-progress'), `已完赛 ${completed.length} / ${data.totalGames} 局`)
   if (data.playing) {
     byId('match-settings').hidden = false
-    const budgets = data.budgetMs === data.opponentBudgetMs ? `双方每步 ${data.budgetMs / 1000} 秒` :
+    const budgets = data.simulations ? `双方每步 ${data.simulations} 次模拟` :
+      data.budgetMs === data.opponentBudgetMs ? `双方每步 ${data.budgetMs / 1000} 秒` :
       `每步 ${data.budgetMs / 1000} 秒 / ${data.opponentBudgetMs / 1000} 秒`
     const maps = data.mapMode === 'random' ? '随机地图 · ' : ''
-    setText(byId('match-settings'), `${maps}${data.totalGames / 2} 个开局 · 交换座位 · ${budgets}`)
+    const search = data.castleMatch && data.searchUnit === 'deeper-action'
+      ? '双方逐动作加深（复用骰局） · ' : ''
+    setText(byId('match-settings'), `${search}${maps}${data.totalGames / 2} 个开局 · 交换座位 · ${budgets}`)
     byId('live-games').hidden = !playing.length
     setText(byId('live-count'), `进行中的对局 · ${playing.length} 局`)
     const grid = byId('live-grid')
@@ -164,14 +167,17 @@ function render(data) {
     let seat = ''
     if (current) {
       const firstSeat = (current.game - 1) % 2
-      seat = `座位 ${(current.seats || [firstSeat,1-firstSeat])[i] + 1}`
+      const seatIndex = (current.seats || [firstSeat,1-firstSeat])[i]
+      seat = `座位 ${seatIndex + 1}`
+      if (current.castles) seat += ` · 开局${seatIndex === current.firstSeat ? '先手' : '后手'} · 第 ${current.castles[seatIndex] + 1} 格`
       if (data.status === 'running' && !current.finished && current.winner === undefined && current.active === i) seat += ' · 行动中'
     }
     setText(byId('seat-' + side), seat)
   }
   setText(byId('game-title'), current ? `第 ${current.game} 局得分` : '本局得分')
   const roundText = !current ? '等待开局' : current.finished || current.winner !== undefined ? '已结算' : `阶段 ${current.phase} · 第 ${current.round} 轮`
-  const opening = current?.map ? `${current.map} 号图 · 第 ${current.castle + 1} 格 · ` : ''
+  const opening = current?.castles ? `${current.map} 号图 · ` :
+    current?.map ? `${current.map} 号图 · 第 ${current.castle + 1} 格 · ` : ''
   setText(byId('round'), opening + (current && data.playing ? `种子 ${current.seed} · ${roundText}` : roundText))
   byId('latest').hidden = !current?.lastMove
   if (current?.lastMove) {

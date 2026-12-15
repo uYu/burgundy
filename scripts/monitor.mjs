@@ -63,6 +63,8 @@ const matches = {
   'v0.4-vs-v2': [duel('v0.4'), duel('v2')],
   'v0.4-vs-v3': [duel('v0.4'), duel('v3')],
   'v0.5-vs-v0.4': [duel('v0.5'), duel('v0.4')],
+  'v0.6-vs-v0.4': [duel('v0.6'), duel('v0.4')],
+  'v0.7-vs-v0.4': [duel('v0.7'), duel('v0.4')],
   'mcts-budgets': [
     { label: '1 秒 MCTS', level: 2, args: ['--duel-search', 'v1'] },
     { label: '96 次 MCTS', level: 2, args: ['--duel-search', 'v1', '--mcts-simulations', '96'] },
@@ -103,6 +105,7 @@ async function liveBoard() {
   for (const game of games) {
     delete game.history
     delete game.times
+    delete game.searches
   }
   games.sort((a, b) => a.game - b.game)
   const completed = games.filter(game => game.finished)
