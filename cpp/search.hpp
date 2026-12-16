@@ -8,9 +8,23 @@ namespace burgundy {
 struct State;
 struct Action;
 
-// Optional depth probes for two-player v0.4. Keep sampling and evaluation
+// Optional depth probes for two-player search. Keep sampling and evaluation
 // policy fixed while varying only the tree and final evaluation horizons.
 enum class DuelHorizon { Default, Tree4, PhaseEnd, Six };
+
+// Deeper action trees only. Keep root coverage and its UCT constant fixed.
+struct DuelTuning {
+    int widthPercent = 100;
+    int explorationPercent = 100;
+    int minReveals = 8;
+    int freshEvery = 4;
+
+    bool valid() const {
+        return widthPercent >= 10 && widthPercent <= 200 &&
+               explorationPercent >= 10 && explorationPercent <= 200 &&
+               minReveals >= 1 && minReveals <= 64 && freshEvery >= 2 && freshEvery <= 16;
+    }
+};
 
 struct MctsBudget {
     std::chrono::milliseconds time{1000};
@@ -19,14 +33,21 @@ struct MctsBudget {
     bool fullTurns = false; // v0.4 only, choose one complete turn per tree edge
     bool deepActions = false; // v0.4 only, concentrate visits below the root
     bool deeperActions = false; // also search multiple replies to sampled reveals
+    DuelTuning tuning{};
 };
 
 // Baseline in victory points for the learned residual and its training labels.
 double heuristicPlayerValue(const State& state, int seat);
 
-// Versions apply only to two-player difficulty 2. Keep the baseline for paired games.
-enum class DuelSearch { V1, V2, V3, V0_4, V0_5, V0_6, V0_7 };
-inline constexpr DuelSearch defaultDuelSearch = DuelSearch::V0_4;
+// Seat 0 minus seat 1, using the long-range estimate at a fresh round.
+double planningMargin(const State& state);
+
+// Versions apply only to two-player difficulty 2. Paired games specify both versions.
+enum class DuelSearch { V1, V2, V3, V0_4, V0_5, V0_6, V0_7, V0_8, V0_9, CatBoost };
+inline constexpr bool usesPlanningValue(DuelSearch version) {
+    return version == DuelSearch::V0_9 || version == DuelSearch::CatBoost;
+}
+inline constexpr DuelSearch defaultDuelSearch = DuelSearch::CatBoost;
 
 // Public-seeded worlds for external policy probes. Equal sample numbers use common draws.
 State publicSearchWorld(const State& state, unsigned sample);
@@ -76,7 +97,7 @@ int rootPuctSearch(const State& state, MctsBudget budget, std::chrono::steady_cl
 int teacherAction(const State& state, MctsBudget budget, std::vector<int>& visits);
 
 // Return an index into legalActions(state), or -1 for a finished game.
-// 0 casual, 1 tactical, 2 ISMCTS; two-player only: 3 value net, 4 ISMCTS with a value net.
+// 0 beginner, 1 intermediate, 2 advanced. Offline duels also support 3/4 (value net).
 int choose_action(const State& state, int difficulty = 1, MctsBudget budget = {},
                   DuelSearch version = defaultDuelSearch, RootTrialStats* stats = nullptr);
 

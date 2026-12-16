@@ -1,5 +1,6 @@
 #include "game.hpp"
 #include "search.hpp"
+#include "duel_tree.hpp"
 #include "value_model.hpp"
 #include "../scripts/graph-effects.hpp"
 #include "../scripts/graph-branches.hpp"
@@ -465,6 +466,27 @@ void reserveLookahead() {
     check(!reserve(DuelSearch::V0_6), "Counted two future placements with one die left");
 }
 
+void duelTreeValue() {
+    static_assert(defaultDuelSearch == DuelSearch::CatBoost && duel_weights::inputSize == 120);
+    // Round 6 of the map 5 replay in test_duel_tree.py. The reference
+    // correction comes from the original CatBoost model in both orientations.
+    State s = newGame(2, 330009, {5, 5}, {-2, -2});
+    for (int index : {3, 3, 17, 4, 4, 7, 1, 1, 4, 3, 5, 7, 0, 3, 15, 9, 2, 2, 3, 0, 10, 2, 3, 1})
+        apply(s, legalActions(s).at(index));
+    const auto correction = [](const State& state) {
+        return duelTreeCorrection(state, planningMargin(state));
+    };
+    check(s.phase == 2 && s.round == 1 && std::abs(planningMargin(s) - 15.93780494) < 1e-8,
+          "Tree replay is not at the reference round");
+    const double delta = correction(s);
+    check(std::abs(delta - 3.631364336900943) < 1e-8, "Native tree differs from CatBoost prediction");
+    check(correction(publicSearchWorld(s, 13)) == delta, "Tree value depends on hidden draw order");
+    std::swap(s.players[0], s.players[1]);
+    s.active = 1 - s.active;
+    for (int& id : s.order) id = 1 - id;
+    check(std::abs(correction(s) + delta) < 1e-8, "Tree correction depends on seat numbering");
+}
+
 void duelSearchVersions() {
     using namespace std::chrono_literals;
     // A single expansion exposes the opening proposed by the full-turn beam.
@@ -477,7 +499,7 @@ void duelSearchVersions() {
     };
     check(buy(DuelSearch::V1, Color::Mine), "Baseline opening changed");
     for (auto version : {DuelSearch::V2, DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5, DuelSearch::V0_6,
-                         DuelSearch::V0_7}) {
+                         DuelSearch::V0_7, DuelSearch::V0_8, DuelSearch::V0_9, DuelSearch::CatBoost}) {
         check(buy(version, Color::Castle), "Turn search missed the two-castle chain");
         for (int seed : {27, 58}) {
             State s = duelRound(seed, 25);
@@ -501,6 +523,24 @@ void duelSearchVersions() {
     for (auto version : {DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5, DuelSearch::V0_6})
         check(choose_action(late, 2, budget, version) == exact,
               "Strategic estimate changed a search reaching the actual final score");
+
+    // Both searches reach settlement within four rounds. No forecast from
+    // the intermediate checkpoint should be backed up instead of that score.
+    auto deeper = budget;
+    deeper.deeperActions = true;
+    const auto lastFourRounds = duelRound(11, 22);
+    check(planningMargin(lastFourRounds) == planningMargin(publicSearchWorld(lastFourRounds, 13)),
+          "Round valuation depends on the hidden draw order");
+    State reversed = lastFourRounds;
+    std::swap(reversed.players[0], reversed.players[1]);
+    reversed.active = 1 - reversed.active;
+    for (int& id : reversed.order) id = 1 - id;
+    check(std::abs(planningMargin(reversed) + planningMargin(lastFourRounds)) < 1e-8,
+          "Round valuation depends on seat numbering");
+    const int settled = choose_action(lastFourRounds, 2, deeper, DuelSearch::V0_4);
+    for (auto version : {DuelSearch::V0_8, DuelSearch::V0_9, DuelSearch::CatBoost})
+        check(choose_action(lastFourRounds, 2, budget, version) == settled,
+              "Forecast changed a search that reaches settlement");
 
     RootTrialStats stats;
     const auto opening = newGame(2, 135);
@@ -680,9 +720,16 @@ void searchInformationBoundary(int players) {
               a.players[a.active].dice == originalDice,
               "Repeated public reveals depended on hidden supply, live dice or statistics");
         for (auto version : {DuelSearch::V1, DuelSearch::V2, DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5,
-                             DuelSearch::V0_6, DuelSearch::V0_7})
+                             DuelSearch::V0_6, DuelSearch::V0_7, DuelSearch::V0_8, DuelSearch::V0_9,
+                             DuelSearch::CatBoost})
             check(choose_action(a, 2, budget, version) == choose_action(b, 2, budget, version),
                   "Duel search used the hidden bag order at a phase change");
+        auto tuned = budget;
+        tuned.tuning = {60, 80, 4, 6};
+        check(choose_action(a, 2, tuned, DuelSearch::V0_9, &left) ==
+              choose_action(b, 2, tuned, DuelSearch::V0_9, &right) &&
+              left.firstReplays == right.firstReplays && left.turnDepthCounts == right.turnDepthCounts &&
+              a.players[a.active].dice == originalDice, "Tuned forecasts depend on hidden information");
     }
     check(a.rng == rngBefore, "Analysis changed the live dice stream");
 }
@@ -721,7 +768,8 @@ void hardSearchTimeBudget() {
     State s = newGame(2, 135);
     const auto moves = legalActions(s);
     check(moves.size() > 1, "Expected a branching opening");
-    for (auto version : {DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5, DuelSearch::V0_6, DuelSearch::V0_7}) {
+    for (auto version : {DuelSearch::V3, DuelSearch::V0_4, DuelSearch::V0_5, DuelSearch::V0_6, DuelSearch::V0_7,
+                         DuelSearch::V0_8, DuelSearch::V0_9, DuelSearch::CatBoost}) {
         const auto start = Clock::now();
         const int choice = choose_action(s, 2, {}, version);
         const auto elapsed = Clock::now() - start;
@@ -1118,6 +1166,7 @@ int main() {
         valueModelSeatSymmetry();
         searchContestedShipping();
         reserveLookahead();
+        duelTreeValue();
         duelSearchVersions();
         completeTurnSearch();
         widenedRoundReveals();

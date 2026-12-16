@@ -88,8 +88,8 @@
 
 ```sh
 npm run build
-echo '2 135 1 2 0 0' | build/burgundy --duel-horizon tree4 --search-stats --budget-ms 1000
-echo '2 135 1 2 0 0' | build/burgundy --duel-horizon tree4 --search-stats --budget-ms 1000 --duel-turns
+echo '2 135 1 2 0 0' | build/burgundy --duel-search v0.4 --duel-horizon tree4 --search-stats --budget-ms 1000
+echo '2 135 1 2 0 0' | build/burgundy --duel-search v0.4 --duel-horizon tree4 --search-stats --budget-ms 1000 --duel-turns
 ```
 
 从返回值中读取 `searchStats`。`turnDepthCounts` 的下标表示完成的玩家回合数，按次数加权求均值即为可比树深。`nextRoundTurnDepthCounts` 只计算离开起始小轮后完成的回合。后者下标至少为 2 时，搜索走完了下一小轮的双方回合。

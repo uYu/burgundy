@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { build } from './build.mjs'
-import { castleOpening, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from './duel-utils.mjs'
+import { castleOpening, duelPresets, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from './duel-utils.mjs'
 
 const { values } = parseArgs({ options: {
   dir: { type: 'string' },
@@ -12,6 +12,7 @@ const { values } = parseArgs({ options: {
   'first-seed': { type: 'string', default: '140001' },
   jobs: { type: 'string', default: String(availableParallelism()) },
   simulations: { type: 'string' },
+  'budget-ms': { type: 'string' },
 } })
 if (!values.dir) throw Error('请指定 --dir 保存换座赛棋谱与实时比分。')
 const dir = resolve(values.dir)
@@ -22,19 +23,30 @@ if (!Number.isSafeInteger(totalGames) || totalGames < 2 || totalGames % 2 !== 0 
 const compareTurns = values.match === 'v0.4-turns-vs-v0.4'
 const compareCastles = values.match === 'v0.4-deeper-castles'
 const expertBudgets = values.match === 'v0.4-deeper-expert-budgets'
-const bothDeeper = compareCastles || expertBudgets
+const knowledgeBudgets = values.match === 'v0.8-2s-vs-v0.4-deeper-1s'
+const pair = (knowledgeBudgets ? 'v0.8-vs-v0.4-deeper' : values.match).split('-vs-')
+const presets = pair.length === 2 && pair.every(name => duelPresets.has(name))
+  ? pair.map(name => duelPresets.get(name)) : null
+const bothExperts = expertBudgets || Boolean(presets)
+const bothDeeper = compareCastles || bothExperts
 const deepMatch = /^v0\.4-(deep|deeper)-([12])s-vs-v0\.4$/.exec(values.match)
 if (!compareTurns && !bothDeeper && !deepMatch && !['v0.4-budgets', 'v0.5-vs-v0.4', 'v0.6-vs-v0.4', 'v0.7-vs-v0.4'].includes(values.match)) throw Error('对赛类型无效。')
 const compareVersions = values.match !== 'v0.4-budgets' && !expertBudgets
 const simulations = values.simulations === undefined ? undefined : Number(values.simulations)
-if (deepMatch && simulations !== undefined) throw Error('逐动作加深对赛按时间分组，不能同时指定固定次数。')
+const equalMs = values['budget-ms'] === undefined ? undefined : Number(values['budget-ms'])
+if (equalMs !== undefined && (!presets || knowledgeBudgets || simulations !== undefined ||
+    !Number.isInteger(equalMs) || equalMs < 1 || equalMs > 30000))
+  throw Error('等时预算只适用于两种预设之间的对赛，范围为 1–30000 毫秒，不能同时指定模拟次数。')
+if ((deepMatch || knowledgeBudgets) && simulations !== undefined) throw Error('逐动作加深对赛按时间分组，不能同时指定固定次数。')
 if (simulations !== undefined && (!compareVersions || !Number.isInteger(simulations) || simulations < 1 || simulations > 2147483647))
   throw Error('固定模拟次数只适用于版本对赛，须为正整数。')
 const binary = build()
-const versions = [values.match.split('-')[0], 'v0.4']
-const budgets = [deepMatch ? Number(deepMatch[2]) * 1000 : compareVersions ? 1000 : 2000, 1000]
+const versions = presets ? presets.map(p => p.version) : [values.match.split('-')[0], 'v0.4']
+const budgets = equalMs ? [equalMs, equalMs] :
+  [deepMatch ? Number(deepMatch[2]) * 1000 : compareVersions && !knowledgeBudgets ? 1000 : 2000, 1000]
 const depthLabel = deepMatch?.[1] === 'deeper' ? '逐动作加深（复用骰局）' : '逐动作加深'
-const labels = expertBudgets ? ['高手选址', '高手选址'] : compareCastles ? ['高手选址', '随机选址'] :
+const labels = presets ? presets.map(p => p.label) :
+  expertBudgets ? ['高手选址', '高手选址'] : compareCastles ? ['高手选址', '随机选址'] :
   compareTurns ? ['整回合', '逐动作'] : deepMatch ? [depthLabel, 'v0.4 基线'] : versions
 const players = labels.map((label, i) => `${label} · ${simulations ? simulations + ' 次' : budgets[i] / 1000 + ' 秒'}`)
 const recordSearch = Boolean(compareTurns || deepMatch || bothDeeper)
@@ -46,17 +58,19 @@ const engines = versions.map((version, i) => ({
     '--duel-search', version,
     ...(compareTurns ? ['--duel-horizon', 'tree4', '--search-stats'] : []),
     ...(compareTurns && i === 0 ? ['--duel-turns'] : []),
-    ...(bothDeeper ? ['--duel-deeper', '--search-stats'] : []),
-    ...(deepMatch ? ['--search-stats'] : []),
+    ...(presets ? presets[i].flags : bothDeeper ? ['--duel-deeper'] : []),
+    ...(bothDeeper || deepMatch ? ['--search-stats'] : []),
     ...(deepMatch && i === 0 ? [`--duel-${deepMatch[1]}`] : []),
     ...(simulations ? ['--fixed-simulations', String(simulations)] : ['--budget-ms', String(budgets[i])]),
   ],
 }))
 const settings = {
   version: versions[0], ...(compareVersions && { opponentVersion: versions[1] }),
+  tuning: presets && pair.some(name => name.endsWith('-focused'))
+    ? presets.map(p => p.flags.join(' ')).join(' / ') : undefined,
   searchUnit: bothDeeper ? 'deeper-action' : compareTurns ? 'turn' : deepMatch ? `${deepMatch[1]}-action` : undefined,
   horizon: recordSearch ? 'tree4' : undefined,
-  castleMatch: expertBudgets ? 'expert-vs-expert' : compareCastles ? 'expert-vs-random' : undefined,
+  castleMatch: bothExperts ? 'expert-vs-expert' : compareCastles ? 'expert-vs-random' : undefined,
   firstSeed, totalGames, simulations, mapMode: 'random',
   ...(!simulations && { budgetMs: budgets[0], opponentBudgetMs: budgets[1] }),
 }
@@ -87,7 +101,7 @@ async function play(game) {
   const seed = firstSeed + Math.floor((game - 1) / 2)
   const seats = seatsFor(game)
   const shared = openingFor(seed, boards, firstSeed)
-  const opening = bothDeeper ? await castleOpening(binary, seed, shared, expertBudgets ? 'both' : seats[0]) : shared
+  const opening = bothDeeper ? await castleOpening(binary, seed, shared, bothExperts ? 'both' : seats[0]) : shared
   const file = `game-${String(game).padStart(3, '0')}.json`
   const saved = await load(file)
   if (saved && (!previous || saved.game !== game || saved.seed !== seed ||
@@ -111,7 +125,8 @@ async function play(game) {
     }
     if (failure) return
     const start = performance.now()
-    state = await engineSnapshot(binary, seed, history, opening, engines[position.active], true, simulations ? 35000 : 20000)
+    state = await engineSnapshot(binary, seed, history, opening, engines[position.active], true,
+      simulations ? 35000 : Math.max(20000, budgets[position.active] + 5000))
     if (state.choice < 0 || state.log.length !== history.length + 1) throw Error(`第 ${game} 局未返回合法行动。`)
     if (searches) {
       const { simulations, turnPlan, treeActions, branchingDecisions, turnDepthCounts, opponentTurnPaths,

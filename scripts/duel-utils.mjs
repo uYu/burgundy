@@ -1,6 +1,18 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
+// Explicit versions keep paired experiments independent of the web default.
+const focused = ['--duel-width-pct', '60', '--duel-exploration-pct', '80',
+  '--duel-reveal-min', '4', '--duel-fresh-every', '6']
+export const duelPresets = new Map([
+  ['v0.4-deeper', { version: 'v0.4', label: 'v0.4 逐动作加深', flags: ['--duel-deeper'] }],
+  ['v0.4-focused', { version: 'v0.4', label: 'v0.4 适度深搜', flags: ['--duel-deeper', ...focused] }],
+  ['v0.8', { version: 'v0.8', label: 'v0.8 知识估值', flags: [] }],
+  ['catboost', { version: 'catboost', label: 'CatBoost 树模型', flags: [] }],
+  ['v0.9', { version: 'v0.9', label: 'v0.9 长线规划', flags: [] }],
+  ['v0.9-focused', { version: 'v0.9', label: 'v0.9 长线规划＋适度深搜', flags: focused }],
+])
+
 // Every nine pairs cover every map. Cycle through each map's shuffled
 // starting sites before reusing one. Derive each pair independently of
 // game length, skipped games on resume, and which engine takes seat zero.
@@ -73,6 +85,7 @@ export function scoreboardPosition(state, game, seed, seats, players) {
   roundScores[lastRound] = scores
   return {
     game, seed, seats, scores, roundScores,
+    knowledgeScores: state.finished ? seats.map(seat => state.players[seat].finalPoints[3]) : undefined,
     phase: state.phase,
     round: state.round,
     active: seats.indexOf(state.active),

@@ -32,8 +32,8 @@ const hideTileTooltip = attachTileTooltip(
   document.querySelector('#tile-tooltip'),
 )
 document.querySelector('#brand-mark').innerHTML = crest
-const key = 'burgundy.table.v1',
-  names = ['休闲', '标准', '困难', '价值模型', '价值模型＋搜索']
+const key = 'burgundy.table.v1'
+const difficultyNames = ['入门', '中级', '高级']
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]
 const defaults = () => ({
   version: 1,
@@ -55,7 +55,9 @@ function load() {
       v.humans > v.count
     )
       throw Error('无法读取存档。')
-    if (v.duelSearch === 'v4') v.duelSearch = 'v0.4'
+    // Older saves could pin a search variant or use a separate model level.
+    if (v.level === 3 || v.level === 4) v.level = 2
+    delete v.duelSearch
     return v
   } catch {
     return null
@@ -92,7 +94,7 @@ function save() {
     }
   }
 }
-async function request(config, mode = 0, level = config.level, signal) {
+async function request(config, mode = 0, signal) {
   const r = await fetch('./api/game', {
     method: 'POST',
     signal,
@@ -103,9 +105,8 @@ async function request(config, mode = 0, level = config.level, signal) {
       history: config.history,
       maps: config.maps,
       castles: config.castles,
-      duelSearch: config.duelSearch,
       mode,
-      level,
+      level: mode === 1 ? 2 : config.level,
     }),
   })
   const result = await r.json()
@@ -229,7 +230,7 @@ async function ai() {
   busy = true
   app.setAttribute('aria-busy', 'true')
   try {
-    const next = await request(g, 2, g.level, controller.signal)
+    const next = await request(g, 2, controller.signal)
     if (controller.signal.aborted) return
     if (next.choice < 0) throw Error('当前局面没有可用的 AI 行动。')
     index = next.choice
@@ -347,7 +348,7 @@ async function hint() {
   render()
   let choice
   try {
-    choice = (await request(g, 1, Math.max(2, g.level))).choice
+    choice = (await request(g, 1)).choice
   } catch (e) {
     toast(e.message)
   } finally {
@@ -855,7 +856,7 @@ function newGame() {
         )
         .join('') +
       '</select></label><label>本机玩家<select name="humans"></select></label><label>AI 难度<select name="level">' +
-      names
+      difficultyNames
         .map(
           (n, i) =>
             '<option value="' +
@@ -867,13 +868,7 @@ function newGame() {
             '</option>',
         )
         .join('') +
-      '</select></label><label id="duel-version">双人困难搜索<select name="duelSearch">' +
-      '<option value="v0.4-deeper">v0.4 · 逐动作加深（复用骰局）</option>' +
-      '<option value="v3">V3 · 两轮搜索</option>' +
-      '<option value="v0.4">v0.4 · 四轮推演</option>' +
-      '<option value="v0.5">v0.5 · 候选复核</option>' +
-      '<option value="v0.6">v0.6 · 预备区估值</option>' +
-      '<option value="v0.7">v0.7 · 随机分支渐进扩展</option></select></label>' +
+      '</select></label>' +
       (s
         ? '<label>公国设置<select name="mapMode"><option value="standard">标准 · 一号公国</option><option value="custom">进阶 · 自选公国与城堡</option></select></label><div id="map-setup"></div>'
         : '') +
@@ -885,19 +880,16 @@ function newGame() {
       '</button></form>',
   )
   const form = document.querySelector('#new-form')
-  form.duelSearch.value = g?.duelSearch ?? 'v0.4-deeper'
   const mapConfig = Array.from({ length: 4 }, (_, i) => ({
     id: g?.maps?.[i] || 1,
     castle: g?.autoStarts?.[i] ? -2 : g?.castles?.[i],
   }))
-  const hardDuel = () => +form.count.value === 2 && +form.level.value === 2
   function startFor(m, seat) {
     if (m.castle === -2 && +form.count.value !== 2) return -1
     const auto = +form.count.value === 2 && seat >= +form.humans.value
     return m.castle ?? (auto ? -2 : -1)
   }
   function setupMaps() {
-    form.querySelector('#duel-version').style.display = hardDuel() ? '' : 'none'
     if (!form.mapMode) return
     const area = form.querySelector('#map-setup')
     if (form.mapMode.value !== 'custom') {
@@ -1018,10 +1010,6 @@ function newGame() {
     }
   }
   function seatsSelect(num) {
-    for (const option of form.level.options) {
-      option.hidden = option.disabled = num !== 2 && +option.value >= 3
-    }
-    if (num !== 2 && +form.level.value >= 3) form.level.value = '2'
     const old = Number(form.humans.value) || g?.humans || 1
     form.humans.innerHTML = Array.from(
       { length: num },
@@ -1042,7 +1030,6 @@ function newGame() {
     setupMaps()
   }
   seatsSelect(+form.count.value)
-  form.level.onchange = form.duelSearch.onchange = setupMaps
   form.count.onchange = () => seatsSelect(+form.count.value)
   form.humans.onchange = () => {
     form.level.disabled = +form.humans.value === +form.count.value
@@ -1057,7 +1044,6 @@ function newGame() {
       humans: +form.humans.value,
       level: +form.level.value,
     }
-    if (hardDuel()) config.duelSearch = form.duelSearch.value
     if (form.mapMode?.value === 'custom') {
       config.maps = mapConfig.slice(0, config.count).map((m) => m.id)
       config.castles = mapConfig.slice(0, config.count).map(startFor)

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { build } from '../scripts/build.mjs'
-import { castleOpening, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
+import { castleOpening, duelPresets, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
 import { decisionHints, depotTileActions } from '../web/decision.js'
 import { art } from '../web/view.js'
 import { existsSync } from 'node:fs'
@@ -42,8 +42,7 @@ test('Duel versions accept a shared simulation cap and reject unknown versions',
     const { status, stdout } = spawnSync(bin, ['--fixed-simulations', '1024', ...args], { input, encoding: 'utf8' })
     return { status, data: JSON.parse(stdout) }
   }
-  const baseline = search().data
-  const defaultChoice = baseline.choice
+  const baseline = search('--duel-search', 'v0.4').data
   assert.equal(baseline.searchStats, undefined)
   const { searchStats: stats, ...reported } = search('--search-stats', '--duel-search', 'v0.4').data
   assert.deepEqual(reported, baseline)
@@ -62,20 +61,53 @@ test('Duel versions accept a shared simulation cap and reject unknown versions',
     assert.equal(sample.simulations - depths[0], sample.nextRoundPaths)
     assert.ok(sample.nextRoundForced + sample.nextRoundNewMoves <= sample.nextRoundPaths)
   }
-  for (const version of ['v1', 'v2', 'v3', 'v0.4', 'v0.5', 'v0.6', 'v0.7']) {
+  for (const version of ['v1', 'v2', 'v3', 'v0.4', 'v0.5', 'v0.6', 'v0.7', 'v0.8', 'v0.9', 'catboost']) {
     const { status, data } = search('--duel-search', version)
     assert.equal(status, 0)
     assert.ok(data.actions[data.choice])
-    if (version === 'v0.4') assert.equal(data.choice, defaultChoice)
   }
-  assert.equal(search('--duel-search', 'v4').data.choice, defaultChoice)
+  const tree = duelPresets.get('catboost')
+  const model = search('--search-stats', '--duel-search', tree.version, ...tree.flags).data
+  const learned = model.searchStats
+  // A different evaluator can pick the same action. Compare the entire fixed-count search.
+  for (const options of [[], ['--duel-search', 'catboost120']]) {
+    const actual = search('--search-stats', ...options).data
+    actual.searchStats.elapsedUs = learned.elapsedUs
+    assert.deepEqual(actual, model)
+  }
+  const hand = search('--search-stats', '--duel-search', 'v0.9').data.searchStats
+  assert.equal(learned.simulations, hand.simulations)
+  assert.equal(learned.rootVisited, hand.rootMoves)
+  assert.ok(learned.firstReplays > 0)
+  assert.notEqual(learned.branchingDecisions, hand.branchingDecisions)
+  assert.equal(search('--duel-search', 'v4').data.choice, baseline.choice)
   assert.equal(search('--budget-ms', '1000').status, 1)
   assert.equal(search('--duel-search', 'invalid').status, 1)
   assert.equal(search('--duel-search').status, 1)
 })
+test('Knowledge search can buy an early scoring tile without always preferring it to a mine', () => {
+  // Same market, two decisions in the first round of the recorded map 6 duel.
+  function purchase(history, ...options) {
+    const input = [2, 210006, 1, 2, history.length, ...history, 1, 6, 6, 2, 18].join(' ') + '\n'
+    const { status, stdout } = spawnSync(bin, ['--fixed-simulations', '1024', '--search-stats', ...options],
+      { input, encoding: 'utf8' })
+    assert.equal(status, 0)
+    const { actions, choice, depots, searchStats } = JSON.parse(stdout)
+    assert.ok(searchStats.firstReplays > 0)
+    const move = actions[choice]
+    assert.equal(move.kind, 'buy')
+    return depots[move.depot][move.tile]
+  }
+  const opening = [2, 6]
+  const reply = [...opening, 3, 7, 11]
+  assert.equal(purchase(opening, '--duel-search', 'v0.8').color, 2)
+  assert.equal(purchase(reply, '--duel-deeper').color, 4)
+  const tile = purchase(reply, '--duel-search', 'v0.8')
+  assert.deepEqual([tile.color, tile.kind], [5, 24])
+})
 test('Duel horizons keep v0.4 sampling and can simulate at least to phase end', () => {
   function run(...args) {
-    const { status, stdout } = spawnSync(bin, ['--search-stats', '--fixed-simulations', '128', ...args], {
+    const { status, stdout } = spawnSync(bin, ['--duel-search', 'v0.4', '--search-stats', '--fixed-simulations', '128', ...args], {
       input: '2 135 1 2 0 0\n', encoding: 'utf8',
     })
     return { status, ...JSON.parse(stdout) }
@@ -108,7 +140,7 @@ test('Duel turn search reports completed turns separately from actions and rollo
     return { status, ...JSON.parse(stdout) }
   }
   const input = '2 135 1 2 0 0\n'
-  const original = run(input)
+  const original = run(input, '--duel-search', 'v0.4')
   const turns = run(input, '--duel-turns')
   assert.equal(turns.status, 0)
   assert.equal(turns.choice, turns.searchStats.turnPlan[0])
@@ -135,8 +167,9 @@ test('Deeper v0.4 preserves the root turn policy and explores individual actions
     ], { input: '2 83333 1 2 3 0 6 2 1 2 2 33 33\n', encoding: 'utf8' })
     return { status, ...JSON.parse(stdout) }
   }
-  assert.equal(run(1, '--duel-deep').choice, run(1).choice)
-  const base = run(2048)
+  const original = run(1, '--duel-search', 'v0.4')
+  assert.equal(run(1, '--duel-deep').choice, original.choice)
+  const base = run(2048, '--duel-search', 'v0.4')
   const { status, searchStats: stats } = run(2048, '--duel-deep')
   assert.equal(status, 0)
   assert.equal(stats.simulations, 2048)
@@ -144,7 +177,7 @@ test('Deeper v0.4 preserves the root turn policy and explores individual actions
   assert.deepEqual(stats.turnPlan, [])
   assert.ok(stats.branchingDecisions <= stats.treeActions)
   assert.ok(stats.nextRoundPaths > base.searchStats.nextRoundPaths)
-  assert.equal(run(1, '--duel-deeper').choice, run(1).choice)
+  assert.equal(run(1, '--duel-deeper').choice, original.choice)
   const deeper = run(2048, '--duel-deeper')
   assert.equal(deeper.status, 0)
   const focused = deeper.searchStats
@@ -164,6 +197,42 @@ test('Deeper v0.4 preserves the root turn policy and explores individual actions
   assert.equal(run(1, '--duel-deep', '--duel-turns').status, 1)
   assert.equal(run(1, '--duel-deep', '--duel-search', 'v0.7').status, 1)
   assert.equal(run(1, '--duel-deep', '--duel-deep').status, 1)
+})
+test('Duel tuning preserves the default search and only narrows internal decisions', () => {
+  function run(input, ...args) {
+    const { status, stdout } = spawnSync(bin, ['--search-stats', '--fixed-simulations', '2048', ...args],
+      { input, encoding: 'utf8' })
+    const { choice, searchStats } = JSON.parse(stdout)
+    if (searchStats) delete searchStats.elapsedUs
+    return { status, choice, stats: searchStats }
+  }
+  const input = '2 83333 1 2 3 0 6 2 1 2 2 33 33\n'
+  const defaults = ['--duel-width-pct', '100', '--duel-exploration-pct', '100',
+    '--duel-reveal-min', '8', '--duel-fresh-every', '4']
+  for (const [base, deeper] of [['v0.4-deeper', 'v0.4-focused'], ['v0.9', 'v0.9-focused']]) {
+    const { version, flags } = duelPresets.get(base)
+    const original = run(input, '--duel-search', version, ...flags)
+    assert.equal(original.status, 0)
+    assert.deepEqual(run(input, ...defaults, '--duel-search', version, ...flags), original)
+    const tuned = run(input, '--duel-search', version, ...duelPresets.get(deeper).flags)
+    assert.equal(tuned.status, 0)
+    assert.equal(tuned.stats.rootVisited, original.stats.rootMoves)
+    assert.ok(tuned.stats.firstReplays > original.stats.firstReplays)
+    assert.ok(tuned.stats.thirdRoundPaths > original.stats.thirdRoundPaths)
+  }
+  for (const version of ['v0.8', 'v0.9', 'catboost'])
+    assert.equal(run(input, '--duel-search', version, '--duel-horizon', 'six', ...defaults).status, 0)
+  for (const [flag, bad] of [['--duel-width-pct', '9'], ['--duel-exploration-pct', '201'],
+    ['--duel-reveal-min', '0'], ['--duel-fresh-every', '1'], ['--duel-reveal-min', '4x']]) {
+    assert.equal(run(input, '--duel-deeper', flag, bad).status, 1)
+    assert.equal(run(input, '--duel-deeper', ...defaults, flag, '10').status, 1)
+  }
+  assert.equal(run(input, '--duel-deeper', '--duel-reveal-min').status, 1)
+  assert.deepEqual(run(input, ...defaults), run(input, '--duel-search', 'catboost'))
+  assert.equal(run(input, '--duel-search', 'v0.4', ...defaults).status, 1)
+  assert.equal(run(input, '--duel-search', 'v0.7', ...defaults).status, 1)
+  for (const invalid of ['2 135 1 1 0 0\n', '3 135 1 2 0 0\n'])
+    assert.equal(run(invalid, '--duel-search', 'v0.9', ...defaults).status, 1)
 })
 test('v0.4 accepts separate time budgets and rejects malformed limits', () => {
   function run(...args) {
@@ -207,6 +276,11 @@ test('The 50-game series balances maps, swaps seats and keeps scores in budget o
   assert.equal(game2.active, 0)
   assert.deepEqual(game2.roundScores.slice(0, 2), [[4, 2], [4, 8]])
   assert.equal(game2.lastMove, '1s · C')
+  assert.equal(game2.knowledgeScores, undefined)
+  state.finished = true
+  state.players[0].finalPoints = [1, 2, 3, 4]
+  state.players[1].finalPoints = [0, 1, 0, 3]
+  assert.deepEqual(scoreboardPosition(state, 2, first, seatsFor(2), labels).knowledgeScores, [3, 4])
 })
 test('Castle series swaps only the policies, including when the random site matches the expert', async () => {
   const seed = 57, engine = { level: 2 }

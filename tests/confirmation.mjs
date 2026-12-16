@@ -41,8 +41,13 @@ async function loadTable(seed = 5, history = [], config = {}) {
     },
   }
   const app = { ...surface, innerHTML: '' }
+  const dialog = { ...surface, showModal() { this.open = true } }
+  const content = { ...surface, innerHTML: '' }
+  const form = { count: { value: save.count }, humans: { value: save.humans }, level: {} }
   const document = {
-    querySelector: (selector) => (selector === '#app' ? app : surface),
+    querySelector: (selector) => ({
+      '#app': app, '#dialog': dialog, '#dialog-content': content, '#new-form': form,
+    }[selector] ?? surface),
     addEventListener(type, listener) {
       if (type === 'click') handleClick = listener
     },
@@ -62,8 +67,9 @@ async function loadTable(seed = 5, history = [], config = {}) {
     fetch: {
       configurable: true,
       value: async (_, options) => {
-        const { history, mode, level } = JSON.parse(options.body)
-        requests.push(history)
+        const request = JSON.parse(options.body)
+        const { history, mode, level } = request
+        requests.push(request)
         const args = [2, seed, mode, level, history.length, ...history, 0]
         state = JSON.parse(
           execFileSync(binary, { input: args.join(' ') + '\n' }),
@@ -147,6 +153,12 @@ async function loadTable(seed = 5, history = [], config = {}) {
 
   return {
     click,
+    newGameForm() {
+      // The new game button lives in the static header, outside #app.
+      const button = { dataset: { cmd: 'new' } }
+      handleClick({ detail: 1, target: { closest: () => button } })
+      return region(content.innerHTML, 'new-form')
+    },
     step,
     cancelChoice,
     pickPayment,
@@ -162,6 +174,22 @@ async function loadTable(seed = 5, history = [], config = {}) {
     },
   }
 }
+
+test('Only three difficulties remain and old model saves resume at advanced level', async () => {
+  for (const level of [0, 1, 2, 3, 4]) {
+    const table = await loadTable(5, [0], { level, duelSearch: 'v0.4-deeper' })
+    assert.equal(table.saved.level, Math.min(level, 2))
+    assert.deepEqual(table.history, [0])
+    assert.ok(!('duelSearch' in table.saved))
+    assert.ok(!('duelSearch' in table.requests[0]))
+    const form = table.newGameForm()
+    assert.doesNotMatch(form, /duelSearch|duel-version/)
+    const options = form.match(/<select name="level">(.*?)<\/select>/)[1]
+    assert.deepEqual([...options.matchAll(/<option value="(\d)"[^>]*>(.*?)<\/option>/g)]
+      .map(([, id, label]) => [id, label]), [['0', '入门'], ['1', '中级'], ['2', '高级']])
+    assert.ok(options.includes(`value="${table.saved.level}" selected`))
+  }
+})
 
 test('Undo restores the loaded round, including AI actions, and persists its exact starting position', async () => {
   const previousRounds = [8, 6, 0, 6, 2]
@@ -382,6 +410,8 @@ test('Full reserve replacement and a search suggestion stay in the same action p
   assert.equal(table.requests.length, 1)
   click('hint')
   await nextTurn()
+  assert.equal(table.requests.at(-1).level, 2)
+  assert.equal(table.saved.level, 1)
   assert.match(step(), /建议行动/)
   assert.ok(step().includes(`data-cmd="play:${table.state.choice}"`))
   table.cancelChoice()

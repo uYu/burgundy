@@ -127,7 +127,8 @@ int main(int argc, char** argv) {
     try {
         MctsBudget budget;
         DuelSearch version = defaultDuelSearch;
-        bool timeSpecified = false, reportStats = false;
+        bool timeSpecified = false, reportStats = false, versionSpecified = false;
+        unsigned tuningFlags = 0;
         for (int i = 1; i < argc; ++i) {
             const std::string_view option(argv[i]);
             if (option == "--search-stats") {
@@ -151,6 +152,17 @@ int main(int argc, char** argv) {
             }
             if (++i == argc) throw std::runtime_error("缺少搜索参数值。");
             const std::string_view limit(argv[i]);
+            auto tune = [&](unsigned flag, int& field) {
+                auto parsed = std::from_chars(limit.data(), limit.data() + limit.size(), field);
+                if ((tuningFlags & flag) || parsed.ec != std::errc{} || parsed.ptr != limit.data() + limit.size() ||
+                    !budget.tuning.valid())
+                    throw std::runtime_error(std::string(option) + " 参数越界、格式无效或重复。");
+                tuningFlags |= flag;
+            };
+            if (option == "--duel-width-pct") { tune(1, budget.tuning.widthPercent); continue; }
+            if (option == "--duel-exploration-pct") { tune(2, budget.tuning.explorationPercent); continue; }
+            if (option == "--duel-reveal-min") { tune(4, budget.tuning.minReveals); continue; }
+            if (option == "--duel-fresh-every") { tune(8, budget.tuning.freshEvery); continue; }
             if (option == "--duel-horizon") {
                 if (budget.horizon != DuelHorizon::Default) throw std::runtime_error("不能重复指定搜索深度。");
                 if (limit == "tree4") budget.horizon = DuelHorizon::Tree4;
@@ -160,6 +172,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             if (option == "--duel-search") {
+                versionSpecified = true;
                 if (limit == "v1") version = DuelSearch::V1;
                 else if (limit == "v2") version = DuelSearch::V2;
                 else if (limit == "v3") version = DuelSearch::V3;
@@ -167,6 +180,9 @@ int main(int argc, char** argv) {
                 else if (limit == "v0.5") version = DuelSearch::V0_5;
                 else if (limit == "v0.6") version = DuelSearch::V0_6;
                 else if (limit == "v0.7") version = DuelSearch::V0_7;
+                else if (limit == "v0.8") version = DuelSearch::V0_8;
+                else if (limit == "v0.9") version = DuelSearch::V0_9;
+                else if (limit == "catboost" || limit == "catboost120") version = DuelSearch::CatBoost;
                 else throw std::runtime_error("双人搜索版本无效。");
                 continue;
             }
@@ -197,9 +213,18 @@ int main(int argc, char** argv) {
             throw std::runtime_error("无效的对局参数。");
         if (budget.fullTurns + budget.deepActions + budget.deeperActions > 1)
             throw std::runtime_error("只能指定一种搜索实验。");
-        if ((budget.fullTurns || budget.deepActions || budget.deeperActions || budget.horizon != DuelHorizon::Default) &&
-            (count != 2 || version != DuelSearch::V0_4 || level != 2))
-            throw std::runtime_error("深度实验只支持双人困难档 v0.4。");
+        if (budget.fullTurns || budget.deepActions || budget.deeperActions) {
+            // These switches predate the tree model and are specific to v0.4.
+            if (!versionSpecified) version = DuelSearch::V0_4;
+            if (count != 2 || version != DuelSearch::V0_4 || level != 2)
+                throw std::runtime_error("深度实验只支持双人高级档 v0.4。");
+        }
+        const bool focused = budget.deeperActions || version == DuelSearch::V0_8 || usesPlanningValue(version);
+        if (tuningFlags && (!focused || count != 2 || level != 2))
+            throw std::runtime_error("树内参数只支持双人高级档 v0.4 --duel-deeper、v0.8、v0.9 或 catboost。");
+        if (budget.horizon != DuelHorizon::Default && (count != 2 || level != 2 ||
+            (version != DuelSearch::V0_4 && !focused)))
+            throw std::runtime_error("搜索深度只支持双人高级档 v0.4、v0.8、v0.9 或 catboost。");
         std::vector<int> history(size), maps, castles;
         for(int& index : history)
             if(!(std::cin>>index)) throw std::runtime_error("存档不完整。");

@@ -1,4 +1,5 @@
 #include "search.hpp"
+#include "duel_tree.hpp"
 #include "game.hpp"
 #include "value_model.hpp"
 
@@ -829,17 +830,16 @@ struct RevealPool {
     };
     std::priority_queue<Draw> draws;
 
-    std::optional<std::uint32_t> revisit(int visit, std::uint32_t fresh, bool focused) {
-        // In the deeper action tree every fourth visit gets an independent
-        // draw outside the pool, even on frequently visited paths.
-        if (focused) {
-            if (visit % 4 == 0) return std::nullopt;
-            visit -= visit / 4;
+    std::optional<std::uint32_t> revisit(int visit, std::uint32_t fresh, const DuelTuning* tuning) {
+        // Periodically sample independently, even on frequently visited paths.
+        if (tuning) {
+            if (visit % tuning->freshEvery == 0) return std::nullopt;
+            visit -= visit / tuning->freshEvery;
         }
-        // Start with eight fresh draws. Grow towards ceil(sqrt(n) / 2)
+        // After the initial draws, grow towards ceil(sqrt(n) / 2)
         // on pooled visits, retaining v0.7's ceil(sqrt(8n)) otherwise.
         const std::uint64_t count = draws.size();
-        if (focused ? (count < 8 || 4 * count * count < static_cast<unsigned>(visit))
+        if (tuning ? (count < static_cast<unsigned>(tuning->minReveals) || 4 * count * count < static_cast<unsigned>(visit))
                     : count * count < 8ULL * visit) {
             draws.push({fresh, 1, visit});
             return std::nullopt;
@@ -878,12 +878,12 @@ void expandTurns(InformationSet& node, const State& s, const std::vector<Action>
     }
 }
 
-Edge& selectEdge(InformationSet& node, double widening = 1.5) {
+Edge& selectEdge(InformationSet& node, double widening = 1.5, double uct = 5.0) {
     // Introduce further moves as evidence accumulates, including moves that
     // started below the heuristic shortlist.
     const int limit = 2 + static_cast<int>(widening * std::sqrt(node.visits));
     const int width = std::min(limit, static_cast<int>(node.edges.size()));
-    const double exploration = 5.0 * std::sqrt(std::log1p(node.visits));
+    const double exploration = uct * std::sqrt(std::log1p(node.visits));
     Edge* best = &node.edges.front();
     double bestScore = -std::numeric_limits<double>::infinity();
     for (int i = 0; i < width; ++i) {
@@ -923,6 +923,13 @@ struct DuelOutlook {
     int depot = -1, tile = -1;
 };
 
+// Second place reduces the prize from five to two. Knowledge 26 adds
+// two points for either rank.
+int remainingPrize(const PublicState& s, const Player& p, int color) {
+    if (s.bonusClaims[color] >= 2) return 0;
+    return (s.bonusClaims[color] == 0 ? 5 : 2) + 2 * p.knowledge[26];
+}
+
 DuelOutlook outlook(const State& s, int id, const Estate& e) {
     const Player& p = s.players[id];
     const int diceLeft = 2 * ((5 - s.phase) * 5 + 6 - s.round);
@@ -931,12 +938,7 @@ DuelOutlook outlook(const State& s, int id, const Estate& e) {
     for (int c = 0; c < 6; ++c) missing[c] = e.board.colorSize[c] - e.colorCount[c];
 
     DuelOutlook result;
-    // Only unclaimed points count. An opponent finishing first reduces the
-    // remaining prize from five to two. Knowledge 26 adds two on completion.
-    auto prize = [&](int color) {
-        if (s.bonusClaims[color] >= 2) return 0;
-        return (s.bonusClaims[color] == 0 ? 5 : 2) + 2 * p.knowledge[26];
-    };
+    auto prize = [&](int color) { return remainingPrize(s, p, color); };
     for (int c = 0; c < 6; ++c) {
         if (missing[c] == 1) result.bonus += 0.33 * prize(c);
         if (missing[c] == 2 && diceLeft >= 4) result.bonus += 0.12 * prize(c);
@@ -1015,6 +1017,16 @@ double strategicLead(const State& s, const Estate& left, const Estate& right) {
     return s.active == 0 ? lead : -lead;
 }
 
+// A partially filled region already borders the estate. For an untouched
+// region count the connectors to its nearest cell, then all missing cells.
+int routeCost(const BoardIndex::Region& group, const Estate& e, int missing) {
+    for (CellMask layer : group.within) {
+        if (layer & e.occupied) break;
+        ++missing;
+    }
+    return missing;
+}
+
 // Shortest expansion routes from the current estate. Only score a region
 // once, even if there are several ways to enter it. No map-specific priorities.
 double routeValue(const PublicState& s, const Player& p, const Estate& e, std::array<int, 6> supplyLeft) {
@@ -1027,14 +1039,7 @@ double routeValue(const PublicState& s, const Player& p, const Estate& e, std::a
         const int filled = e.regionFill[group.head];
         const int missing = size - filled;
         if (!missing) continue;
-        // A started, incomplete connected region has an open cell. Otherwise
-        // the first radius touching the estate is its shortest entry route.
-        int nearest = 1;
-        for (CellMask layer : group.within) {
-            if (layer & e.occupied) break;
-            ++nearest;
-        }
-        const int cost = nearest - 1 + missing;
+        const int cost = routeCost(group, e, missing);
         // One placement per round is a pace estimate, not a legality test.
         // Discount the partial credit already present in estateValue.
         const double feasible = missing > supplyLeft[static_cast<int>(group.color)]
@@ -1064,13 +1069,120 @@ DuelEstates inspectDuel(const State& s) {
     return {inspect(s.players[0]), inspect(s.players[1])};
 }
 
-double projectedLead(const State& s, const DuelEstates& estates) {
+// At a fresh round, estimate additional opportunities beyond
+// endPoints and outlook, using the same public supply bound as routeValue.
+double knowledgeOutlook(const PublicState& s, const Player& p, const Estate& e, std::array<int, 6> supplyLeft) {
+    const int rounds = 5 * (5 - s.phase) + 6 - s.round;
+    for (const Tile& t : p.storage) ++supplyLeft[static_cast<int>(t.color)];
+    auto capacity = [&](Color color) {
+        const int c = static_cast<int>(color);
+        return std::min(supplyLeft[c], e.board.colorSize[c] - e.colorCount[c]);
+    };
+
+    // Keep feasible color races (including knowledge 26) competitive with
+    // long-term scoring tiles. Together with outlook the weights for one,
+    // two and three remaining sites are 0.65, 0.32 and 0.10 respectively.
+    constexpr double extraCredit[]{0, 0.32, 0.20, 0.10};
+    double value = 0;
+    for (int c = 0; c < 6; ++c) {
+        const int missing = e.board.colorSize[c] - e.colorCount[c];
+        if (missing <= 0 || missing > 3 || missing > supplyLeft[c] || missing > rounds) continue;
+        value += extraCredit[missing] * remainingPrize(s, p, c);
+    }
+
+    // Estimated pace per remaining round, discounted for competing actions.
+    auto growth = [&](int k) -> double {
+        if (k == 15 || k == 25) {
+            const int ships = std::min(capacity(Color::Ship), rounds);
+            if (!ships) return 0;
+            if (k == 25) return std::min(0.29 * rounds, 2.0 * ships);
+            // outlook already credits half the reward for unsold types on hand.
+            double missing = 0;
+            for (int i = 0; i < 6; ++i)
+                if (!p.sold[i]) missing += p.goods[i] ? 0.5 : 1;
+            return 3 * std::min({missing, 0.15 * rounds, 1.5 * ships});
+        }
+        if (k == 24) {
+            int species = e.species;
+            for (const auto& t : p.storage)
+                if (t.color == Color::Pasture) species |= 1 << t.kind;
+            const int count = bitCount(e.species);
+            const int limit = std::min(4 - count, capacity(Color::Pasture));
+            return 4 * std::min<double>(limit, (bitCount(species) - count) * 0.5 + rounds * 0.11);
+        }
+        // A matching building in reserve is more promising than a future
+        // draw, but both require a city that can still accept this kind.
+        const Tile building{Color::Building, scoringBuilding(k)};
+        if (!capacity(Color::Building) || !(e.allowed(p, building) & ~e.occupied)) return 0;
+        for (const auto& t : p.storage)
+            if (t.color == Color::Building && t.kind == building.kind) return 2.0;
+        return 0.07 * rounds;
+    };
+    for (int k = 15; k <= 25; ++k)
+        if (p.knowledge[k]) value += growth(k);
+
+    // Only the best reserve gets credit. Several tiles may need the same
+    // yellow site, and a disconnected site needs another placement first.
+    if (capacity(Color::Knowledge)) {
+        double best = 0;
+        for (const auto& t : p.storage)
+            if (t.color == Color::Knowledge && t.kind >= 15 && t.kind <= 25)
+                best = std::max(best, growth(t.kind));
+        const bool open = e.open & e.board.colors[static_cast<int>(Color::Knowledge)];
+        value += (open ? 0.5 : std::min(0.35, (rounds - 1) * 0.1)) * best;
+    }
+    return value;
+}
+
+// v0.9 estimates opportunities beyond the explicit rollout. Add only a
+// correction to the shared baseline, which already values built tiles,
+// reserves and unspent resources. Their usefulness changes as time runs out.
+double futureValue(const State& s, int id, const Estate& e, std::array<int, 6> available) {
+    const Player& p = s.players[id];
+    const int rounds = 5 * (5 - s.phase) + 6 - s.round;
+    const double early = std::min(1.0, (rounds - 1) / 15.0);
+    double v = 0.55 * knowledgeOutlook(s, p, e, available);
+    v += 1.4 * (s.active == id) + 2.4 * early * p.ships;
+    v += early * (1.35 * std::min(4, p.silver) + 0.3 * std::min(p.workers, 5));
+    const int built = std::accumulate(e.colorCount.begin(), e.colorCount.end(), 0);
+    v += std::min(1.0, (rounds - 1) / 8.0) * (1.75 * p.storage.size() - 0.8 * built);
+
+    // One placement per remaining round. A 0/1 knapsack makes unfinished
+    // regions compete for this budget. Price each at its earliest completion
+    // phase, net of existing partial credit. Routes may share connectors in
+    // actual play, and the public supply bound is only checked per region.
+    for (const auto& t : p.storage) ++available[static_cast<int>(t.color)];
+    std::array<double, 26> best{};
+    for (const auto& group : e.board.groups) {
+        const int size = e.board.size[group.head];
+        const int filled = e.regionFill[group.head];
+        const int missing = size - filled;
+        if (!missing || missing > available[static_cast<int>(group.color)]) continue;
+        const int cost = routeCost(group, e, missing);
+        if (cost > rounds) continue;
+        const int phase = s.phase + (s.round + cost - 2) / 5;
+        const double gain = lookupRegion(size, size, phase).value - lookupRegion(filled, size, s.phase).value;
+        // Single-step completions already receive substantial routeValue.
+        const double weight = cost == 1 ? 0.10 : cost == 2 ? 0.16 : cost == 3 ? 0.12 : 0.04;
+        for (int n = rounds; n >= cost; --n)
+            best[n] = std::max(best[n], best[n - cost] + weight * gain);
+    }
+    return v + best[rounds];
+}
+
+double projectedLead(const State& s, const DuelEstates& estates, DuelSearch version) {
     if (s.finished) return s.players[0].score - s.players[1].score;
     const auto available = remainingSupply(s, s);
     const auto& left = estates[0];
     const auto& right = estates[1];
-    return estateValue(s, 0, left) - estateValue(s, 1, right) + strategicLead(s, left, right)
+    double lead = estateValue(s, 0, left) - estateValue(s, 1, right) + strategicLead(s, left, right)
         + routeValue(s, s.players[0], left, available) - routeValue(s, s.players[1], right, available);
+    if (usesPlanningValue(version))
+        lead += futureValue(s, 0, left, available) - futureValue(s, 1, right, available);
+    if (version == DuelSearch::CatBoost) lead += duelTreeCorrection(s, lead);
+    if (version == DuelSearch::V0_8)
+        lead += knowledgeOutlook(s, s.players[0], left, available) - knowledgeOutlook(s, s.players[1], right, available);
+    return lead;
 }
 
 // This rollout only moves forward. A placement is the sole action that
@@ -1116,11 +1228,15 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                          int trialsPerMove = 0, RootTrialStats* stats = nullptr, RootPuct* puct = nullptr) {
     const bool duel = version != DuelSearch::V1;
     const bool fullTurns = version == DuelSearch::V0_4 && budget.fullTurns;
-    const bool focused = version == DuelSearch::V0_4 && budget.deeperActions;
-    const bool deepActions = version == DuelSearch::V0_4 && (budget.deepActions || focused);
+    const bool focused = version == DuelSearch::V0_8 || usesPlanningValue(version) ||
+                         (version == DuelSearch::V0_4 && budget.deeperActions);
+    if (focused && !budget.tuning.valid()) throw std::invalid_argument("invalid duel tuning");
+    const double widthScale = focused ? budget.tuning.widthPercent / 100.0 : 1.0;
+    const double innerUct = focused ? 5.0 * budget.tuning.explorationPercent / 100.0 : 5.0;
+    const bool deepActions = focused || (version == DuelSearch::V0_4 && budget.deepActions);
     if ((fullTurns && deepActions) || (focused && budget.deepActions))
         throw std::invalid_argument("incompatible tree options");
-    const auto horizon = version == DuelSearch::V0_4 ? budget.horizon : DuelHorizon::Default;
+    const auto horizon = version == DuelSearch::V0_4 || focused ? budget.horizon : DuelHorizon::Default;
     // Include the round in progress. Even a phase-ending action must be
     // played before income or final scoring can enter the estimate.
     const int totalRounds = horizon == DuelHorizon::Six ? 6 :
@@ -1201,7 +1317,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                     // A new roll splits visits across many public outcomes.
                     // Give the actions under each outcome more repeat visits.
                     const double widening = focused && completed > 0 ? 0.25 : deepActions ? 0.5 : 1.5;
-                    edge = &selectEdge(*node, widening);
+                    edge = &selectEdge(*node, widening * widthScale, innerUct);
                 }
                 action = edge->action;
                 if (fullTurns) {
@@ -1266,7 +1382,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                     if (completed && s.round == 1) canonicalizeSupply(s);
                     std::optional<std::uint32_t> replay;
                     if (node && edge->visits > 1)
-                        replay = pools[edge].revisit(edge->visits - 1, fresh, focused);
+                        replay = pools[edge].revisit(edge->visits - 1, fresh, focused ? &budget.tuning : nullptr);
                     shuffleWorld(s, replay.value_or(fresh));
                     revealRound(s);
                     if (replay) {
@@ -1309,7 +1425,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
             if (s.finished) break;
             if (boundary) {
                 if (++completed == treeLimit) break;
-                if (completed == 2) shortLead = projectedLead(s, inspectDuel(s));
+                if (completed == 2) shortLead = projectedLead(s, inspectDuel(s), version);
             }
 
             if (!node || edge->visits == 1) {
@@ -1357,9 +1473,9 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
             // Keep a short estimate to limit noise from future rolls. If a
             // continuation reaches settlement, use the exact score instead.
             auto estates = inspectDuel(s);
-            const double near = shortLead ? *shortLead : projectedLead(s, estates);
+            const double near = shortLead ? *shortLead : projectedLead(s, estates, version);
             playRounds(s, totalRounds - completed, version, planner.scratch, moves, estates);
-            const double far = projectedLead(s, estates);
+            const double far = projectedLead(s, estates, version);
             const double lead = s.finished ? far : (near + far) * 0.5;
             margins = {lead, -lead, 0, 0};
         } else {
@@ -1452,6 +1568,13 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
 }
 
 } // namespace
+
+double planningMargin(const State& s) {
+    if (s.players.size() != 2) throw std::invalid_argument("expected two players");
+    if (s.finished) return s.players[0].score - s.players[1].score;
+    if (s.turnIndex != 0 || !freshTurn(s)) throw std::invalid_argument("expected a fresh round");
+    return projectedLead(s, inspectDuel(s), DuelSearch::V0_9);
+}
 
 State publicSearchWorld(const State& state, unsigned sample) {
     return sampledWorld(state, publicSeed(state) ^ (0x9e3779b9u * (sample+1)));

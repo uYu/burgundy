@@ -156,8 +156,11 @@ function render(data) {
     }
     byId('mean-scores').hidden = !completed.length
     if (completed.length) {
-      const means = [0,1].map(i => completed.reduce((sum,g) => sum+g.scores[i],0)/completed.length)
-      setText(byId('mean-scores'), `已完赛场均比分　${means.map(v => v.toFixed(1)).join(' ∶ ')}`)
+      const means = key => [0, 1].map(i =>
+        (completed.reduce((sum, game) => sum + game[key][i], 0) / completed.length).toFixed(1)).join(' ∶ ')
+      const knowledge = completed.every(game => game.knowledgeScores)
+        ? `　知识板块　${means('knowledgeScores')}` : ''
+      setText(byId('mean-scores'), `已完赛场均比分　${means('scores')}${knowledge}`)
     }
   }
   for (const [i, side] of ['a', 'b'].entries()) {
