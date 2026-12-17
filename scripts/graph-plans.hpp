@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <numeric>
 #include <set>
+#include <stdexcept>
 
 namespace burgundy {
 inline int tileFace(const Tile& t) {
@@ -11,11 +12,12 @@ inline int tileFace(const Tile& t) {
         case Color::Castle: return 1;
         case Color::Ship: return 2;
         case Color::Mine: return 3;
-        case Color::Pasture: return 4 + (t.kind-1)*3 + t.count-2;
-        case Color::Building: return 16 + t.kind-1;
-        case Color::Knowledge: return 24 + t.kind-1;
+        case Color::Pasture: if (t.kind <= Chicken) return 4 + (t.kind-1)*3 + t.count-2; break;
+        case Color::Building: if (t.kind <= Watchtower) return 16 + t.kind-1; break;
+        case Color::Knowledge: if (t.kind <= 26) return 24 + t.kind-1; break;
+        case Color::Inn: break;
     }
-    return 0;
+    throw std::invalid_argument("Graph training requires the original 49 tile faces");
 }
 
 enum PlanField {

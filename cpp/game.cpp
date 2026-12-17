@@ -41,6 +41,11 @@ int countTypes(const std::array<int,6>& values) {
 int colorIndex(Color color) { return static_cast<int>(color); }
 
 void preparePhase(State& s) {
+    int inns = 0;
+    if (s.expansions & Inns) {
+        inns = 1 + std::count_if(s.depots[6].begin(), s.depots[6].end(),
+                                 [](const Tile& t) { return t.color == Color::Inn; });
+    }
     for (auto& depot : s.depots) depot.clear();
     int n = s.players.size();
     for (int d = 0; d < 6; ++d) {
@@ -48,6 +53,7 @@ void preparePhase(State& s) {
             s.depots[d].push_back(draw(s.bags[colorIndex(color)]));
     }
     for (int i = 0; i < blackCount(n); ++i) s.depots[6].push_back(draw(s.bags[6]));
+    s.depots[6].insert(s.depots[6].end(), inns, Tile{Color::Inn});
     for (int& good : s.phaseGoods) good = draw(s.goodsBag);
 }
 
@@ -99,11 +105,16 @@ bool canBuy(const PublicState& s) {
                                         [](const auto& depot){ return !depot.empty(); });
 }
 
-int workerCost(const Player& p, int die, int target, bool freeStep) {
-    if (die == -1) return 0;
-    const int distance = std::abs(p.dice[die] - target);
+bool canHire(const Player& p) { return p.knowledge[28] && p.silver > 0; }
+
+int rollCost(const Player& p, int roll, int target, bool freeStep) {
+    const int distance = std::abs(roll - target);
     const int steps = std::max(0, std::min(distance, 6 - distance) - int(freeStep));
     return p.knowledge[8] ? (steps + 1) / 2 : steps;
+}
+
+int workerCost(const Player& p, int die, int target, bool freeStep) {
+    return die == -1 ? 0 : rollCost(p, p.dice[die], target, freeStep);
 }
 
 bool freePlacementStep(const Player& p, Color color) {
@@ -132,6 +143,8 @@ void takeOptions(const PublicState& s, int die, bool purchase, std::vector<Actio
         int cost = depotWorkerCost(p, die, d);
         if (cost > p.workers) continue;
         for (int t = 0; t < static_cast<int>(s.depots[d].size()); ++t) {
+            // Identical inns form one buyable stack at the end of the market.
+            if (t && s.depots[d][t].color == Color::Inn && s.depots[d][t-1].color == Color::Inn) continue;
             if (!allowedBonusTile(s.effect, s.depots[d][t].color)) continue;
             Action a;
             a.kind = purchase ? Kind::Buy : Kind::Take;
@@ -219,6 +232,8 @@ PlacementPoints scoreRegion(PublicState& s, Player& p, Color color, int cell) {
     const auto& region = regions(p.map)[cell];
     for (int i : region) if (!p.estate[i]) return {};
     int size = region.size();
+    if (size < 8 && std::any_of(region.begin(), region.end(),
+            [&](int i) { return p.estate[i]->color == Color::Inn; })) ++size;
     PlacementPoints points;
     points.region = size * (size + 1) / 2 + 12 - 2 * s.phase;
     p.score += points.region;
@@ -233,11 +248,26 @@ PlacementPoints scoreRegion(PublicState& s, Player& p, Color color, int cell) {
     return points;
 }
 
+void buildingEffect(PublicState& s, Player& p, int kind) {
+    switch (kind) {
+        case Warehouse: s.effect = Effect::Warehouse; break;
+        case Carpenter: s.effect = Effect::Workshop; break;
+        case Church: s.effect = Effect::Church; break;
+        case Market: s.effect = Effect::Market; break;
+        case BoardingHouse: p.workers += 4; break;
+        case Bank: p.silver += 2; break;
+        case CityHall: s.effect = Effect::CityHall; break;
+        case Watchtower: p.score += 4; break;
+        case WhiteCastle: s.effect = Effect::WhiteCastle; break;
+        case Crane: s.effect = Effect::Crane; break;
+    }
+}
+
 PlacementPoints placeTile(PublicState& s, Player& p, const Action& a) {
     Tile tile = p.storage[a.tile];
     p.storage.erase(p.storage.begin() + a.tile);
     p.estate[a.cell] = tile;
-    auto points = scoreRegion(s, p, tile.color, a.cell);
+    auto points = scoreRegion(s, p, board(p.map)[a.cell].color, a.cell);
     switch (tile.color) {
         case Color::Castle: s.effect = Effect::Castle; break;
         case Color::Knowledge: p.knowledge[tile.kind] = true; break;
@@ -246,25 +276,21 @@ PlacementPoints placeTile(PublicState& s, Player& p, const Action& a) {
             p.trackTie = ++s.trackClock;
             s.effect = Effect::Ship;
             break;
-        case Color::Pasture:
+        case Color::Pasture: {
+            std::array<int, Geese + 1> herds{};
             for (int i : regions(p.map)[a.cell]) {
                 const auto& herd = p.estate[i];
-                if (herd && herd->kind == tile.kind) p.score += herd->count + int(p.knowledge[7]);
+                if (herd && herd->color == Color::Pasture)
+                    herds[herd->kind] += herd->count + int(p.knowledge[7]);
             }
+            // Choosing a species for geese has no effect beyond this score.
+            p.score += herds[Geese] + (tile.kind == Geese ?
+                *std::max_element(herds.begin(), herds.begin() + Geese) : herds[tile.kind]);
             break;
+        }
+        case Color::Inn:
         case Color::Mine: break;
-        case Color::Building:
-            switch (tile.kind) {
-                case Warehouse: s.effect = Effect::Warehouse; break;
-                case Carpenter: s.effect = Effect::Workshop; break;
-                case Church: s.effect = Effect::Church; break;
-                case Market: s.effect = Effect::Market; break;
-                case BoardingHouse: p.workers += 4; break;
-                case Bank: p.silver += 2; break;
-                case CityHall: s.effect = Effect::CityHall; break;
-                case Watchtower: p.score += 4; break;
-            }
-            break;
+        case Color::Building: buildingEffect(s, p, tile.kind); break;
     }
     return points;
 }
@@ -272,13 +298,13 @@ PlacementPoints placeTile(PublicState& s, Player& p, const Action& a) {
 } // namespace
 
 bool canPlaceTile(const Player& p, const Tile& tile, int cell) {
-    if (p.estate[cell] || board(p.map)[cell].color != tile.color) return false;
+    if (p.estate[cell] || (tile.color != Color::Inn && board(p.map)[cell].color != tile.color)) return false;
     const auto& adjacent = neighbors()[cell];
     if (std::none_of(adjacent.begin(), adjacent.end(), [&](int i){ return p.estate[i].has_value(); }))
         return false;
-    if (tile.color == Color::Building && !p.knowledge[1]) {
+    if (tile.color == Color::Inn || (tile.color == Color::Building && !p.knowledge[1])) {
         for (int i : regions(p.map)[cell])
-            if (p.estate[i] && p.estate[i]->kind == tile.kind) return false;
+            if (p.estate[i] && p.estate[i]->color == tile.color && p.estate[i]->kind == tile.kind) return false;
     }
     return true;
 }
@@ -314,8 +340,8 @@ const std::array<std::vector<int>,37>& neighbors() {
 
 const std::array<std::vector<int>,37>& regions(int map) {
     static const auto maps = [] {
-        std::array<std::array<std::vector<int>,37>,9> result;
-        for (int id = 1; id <= 9; ++id) {
+        std::array<std::array<std::vector<int>,37>,boardCount> result;
+        for (int id = 1; id <= boardCount; ++id) {
             auto& components = result[id - 1];
             const auto& cells = board(id);
             for (int i = 0; i < 37; ++i) {
@@ -337,13 +363,14 @@ const std::array<std::vector<int>,37>& regions(int map) {
 
 const BoardIndex& boardIndex(int map) {
     static const auto maps = [] {
-        std::array<BoardIndex, 9> result{};
-        for (int id = 1; id <= 9; ++id) {
+        std::array<BoardIndex, boardCount> result{};
+        for (int id = 1; id <= boardCount; ++id) {
             auto& index = result[id - 1];
             const auto& cells = board(id);
             const auto& groups = regions(id);
             for (int i = 0; i < 37; ++i) {
                 index.colors[static_cast<int>(cells[i].color)] |= cellBit(i);
+                index.terrain[i] = cells[i].color;
                 ++index.colorSize[static_cast<int>(cells[i].color)];
                 for (int n : neighbors()[i]) index.adjacent[i] |= cellBit(n);
                 index.head[i] = groups[i].front();
@@ -374,13 +401,13 @@ std::vector<int> trackOrder(const PublicState& s) {
     std::sort(result.begin(), result.end(), [&](int a, int b){
         const auto& p = s.players[a];
         const auto& q = s.players[b];
-        return std::tie(p.ships, p.trackTie) > std::tie(q.ships, q.trackTie);
+        return std::tie(p.ships, p.knowledge[27], p.trackTie) > std::tie(q.ships, q.knowledge[27], q.trackTie);
     });
     return result;
 }
 
 State newGame(int count, std::uint32_t seed, const std::vector<int>& maps,
-              const std::vector<int>& castles) {
+              const std::vector<int>& castles, int expansions) {
     if (count < 2 || count > 4) throw std::invalid_argument("player count must be 2 to 4");
     if ((!maps.empty() && static_cast<int>(maps.size()) != count) ||
         (!castles.empty() && static_cast<int>(castles.size()) != count))
@@ -388,7 +415,8 @@ State newGame(int count, std::uint32_t seed, const std::vector<int>& maps,
     State s;
     s.rng.seed(seed);
     s.players.resize(count);
-    s.bags = supply();
+    s.expansions = expansions;
+    s.bags = supply(expansions);
     for (auto& bag : s.bags) shuffle(bag, s.rng);
     for (int g = 0; g < 6; ++g)
         for (int n = 0; n < goodsPerType; ++n) s.goodsBag.push_back(g);
@@ -435,7 +463,8 @@ void legalActions(const PublicState& s, std::vector<Action>& out) {
     if (s.finished) { out.clear(); return; }
     const auto& p = s.players[s.active];
     PlacementIndex sites(boardIndex(p.map));
-    if (!p.storage.empty() && (s.effect == Effect::None || s.effect == Effect::Castle || s.effect == Effect::CityHall)) {
+    if (!p.storage.empty() && (s.effect == Effect::None || s.effect == Effect::Castle ||
+        s.effect == Effect::WhiteCastle || s.effect == Effect::CityHall)) {
         for (int i = 0; i < 37; ++i)
             if (p.estate[i]) sites.add(i, *p.estate[i]);
     }
@@ -448,6 +477,25 @@ void legalActions(const PublicState& s, std::vector<Action>& out, const Placemen
     const auto& p = s.players[s.active];
     switch (s.effect) {
         case Effect::Castle: regularOptions(s, -1, out, sites); return;
+        case Effect::WhiteCastle:
+            regularOptions(s, -1, out, sites);
+            for (auto& a : out) {
+                if (a.kind == Kind::Take) a.workers = rollCost(p, s.whiteDie, a.depot + 1, p.knowledge[12]);
+                if (a.kind == Kind::Sell) a.workers = rollCost(p, s.whiteDie, a.good + 1, false);
+                if (a.kind == Kind::Place) {
+                    const auto& c = board(p.map)[a.cell];
+                    a.workers = rollCost(p, s.whiteDie, c.die, freePlacementStep(p, c.color));
+                }
+            }
+            out.erase(std::remove_if(out.begin(), out.end(), [&](const Action& a){
+                return a.workers > p.workers;
+            }), out.end());
+            if (canHire(p)) out.push_back(Action{Kind::Hire});
+            return;
+        case Effect::Crane:
+            for (int kind = Warehouse; kind <= ((s.expansions & WhiteCastles) ? WhiteCastle : Watchtower); ++kind)
+                out.push_back(Action{Kind::Copy, -1, -1, kind});
+            break;
         case Effect::Ship: shippingOptions(s, out); return;
         case Effect::CityHall: placementOptions(p, -1, out, sites); break;
         case Effect::Warehouse: saleOptions(p, -1, out); break;
@@ -458,6 +506,7 @@ void legalActions(const PublicState& s, std::vector<Action>& out, const Placemen
             for (int die = 0; die < 2; ++die)
                 if (!p.used[die]) regularOptions(s, die, out, sites);
             if (canBuy(s)) takeOptions(s, -1, true, out);
+            if (canHire(p)) out.push_back(Action{Kind::Hire});
             if (p.used[0] && p.used[1]) out.push_back(Action{Kind::End});
             return;
     }
@@ -481,6 +530,12 @@ void receiveTile(PublicState& s, const Action& a, const Tile& tile) {
 
 PlacementPoints applyActionEffects(PublicState& s, const Action& a) {
     if (a.kind == Kind::End) return {};
+    if (a.kind == Kind::Hire) {
+        auto& p = s.players[s.active];
+        --p.silver;
+        p.workers += 2;
+        return {}; // still owes the white-die action, if any
+    }
     if (a.kind == Kind::Take || a.kind == Kind::Buy) {
         auto& depot = s.depots[a.depot];
         receiveTile(s, a, depot[a.tile]);
@@ -490,6 +545,8 @@ PlacementPoints applyActionEffects(PublicState& s, const Action& a) {
     spendDie(s, a);
     Player& p = s.players[s.active];
     switch (a.kind) {
+        case Kind::Copy: buildingEffect(s, p, a.tile); break;
+        case Kind::Hire: break;
         case Kind::Take:
         case Kind::Buy: break; // handled above
         case Kind::Place: return placeTile(s, p, a);
@@ -524,7 +581,7 @@ bool applyBeforeReveal(PublicState& s, const Action& a) {
     if (a.kind == Kind::End) return endTurn(s);
     applyActionEffects(s, a);
     const auto& p = s.players[s.active];
-    if (s.effect != Effect::None || !p.used[0] || !p.used[1] || canBuy(s)) return false;
+    if (s.effect != Effect::None || !p.used[0] || !p.used[1] || canBuy(s) || canHire(p)) return false;
     return endTurn(s);
 }
 
@@ -541,8 +598,8 @@ void apply(State& s, const Action& a) {
 }
 
 FinalPoints endPoints(const Player& p) {
-    std::array<int,9> buildings{};
-    std::array<bool,5> animals{};
+    BuildingCounts buildings{};
+    std::array<bool,Geese + 1> animals{};
     for (const auto& tile : p.estate) {
         if (!tile) continue;
         if (tile->color == Color::Pasture) animals[tile->kind] = true;
@@ -551,14 +608,20 @@ FinalPoints endPoints(const Player& p) {
     return endPoints(p, buildings, std::count(animals.begin(), animals.end(), true));
 }
 
-FinalPoints endPoints(const Player& p, const std::array<int, 9>& buildings, int animalTypes) {
+FinalPoints endPoints(const Player& p, const BuildingCounts& buildings, int animalTypes) {
     FinalPoints points;
     points.silver = p.silver;
     points.workers = p.workers / 2;
     points.goods = std::accumulate(p.goods.begin(), p.goods.end(), 0);
     if (p.knowledge[15]) points.knowledge += 3 * countTypes(p.sold);
+    bool scoresBuildings = p.knowledge[29];
+    if (scoresBuildings) points.knowledge += 4 * buildings[WhiteCastle];
     for (int k = 16; k <= 23; ++k)
-        if (p.knowledge[k]) points.knowledge += 4 * buildings[scoringBuilding(k)];
+        if (p.knowledge[k]) {
+            scoresBuildings = true;
+            points.knowledge += 4 * buildings[scoringBuilding(k)];
+        }
+    if (scoresBuildings) points.knowledge += 4 * buildings[Crane];
     if (p.knowledge[24]) points.knowledge += 4 * animalTypes;
     if (p.knowledge[25]) points.knowledge += std::accumulate(p.sold.begin(), p.sold.end(), 0);
     if (p.knowledge[26]) points.knowledge += 2 * countTypes(p.bonuses);
@@ -583,6 +646,8 @@ std::string actionLabel(const State& s, const Action& a) {
     const auto depotName = [](int d) { return d == 6 ? std::string("黑市") : std::to_string(d + 1) + " 号仓"; };
     std::string label;
     switch (a.kind) {
+        case Kind::Copy: label = "起重机 · 使用" + tileName({Color::Building, a.tile}) + "效果"; break;
+        case Kind::Hire: label = "花 1 银币换取 2 名工人"; break;
         case Kind::Buy:
         case Kind::Take:
             label = (a.kind == Kind::Buy ? "花 2 银币购买" : "领取") + std::string(tileName(s.depots[a.depot][a.tile]))
@@ -612,6 +677,8 @@ std::string actionLabel(const State& s, const Action& a) {
         case Kind::End: label = "结束回合"; break;
     }
     if (a.die >= 0) label += " · 骰 " + std::to_string(p.dice[a.die]);
+    if (s.effect == Effect::WhiteCastle && a.kind != Kind::Hire)
+        label += " · 白骰 " + std::to_string(s.whiteDie);
     if (a.workers) label += " · " + std::to_string(a.workers) + " 工人";
     return label;
 }

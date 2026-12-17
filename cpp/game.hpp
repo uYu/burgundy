@@ -10,8 +10,8 @@
 
 namespace burgundy {
 
-enum class Kind { Take, Place, Sell, Workers, Buy, Collect, Skip, End };
-enum class Effect { None, Castle, Warehouse, Workshop, Church, Market, CityHall, Ship };
+enum class Kind { Take, Place, Sell, Workers, Buy, Collect, Skip, End, Hire, Copy };
+enum class Effect { None, Castle, Warehouse, Workshop, Church, Market, CityHall, Ship, WhiteCastle, Crane };
 
 constexpr int goodsPerType = 7;
 
@@ -32,6 +32,7 @@ struct BoardIndex {
     std::array<int, 6> colorSize{};
     std::array<CellMask, 37> adjacent{}, region{};
     std::array<int, 37> head{}, size{};
+    std::array<Color, 37> terrain{};
     std::vector<Region> groups; // in board order, once per region
 };
 
@@ -50,7 +51,7 @@ struct Action {
     Kind kind = Kind::End;
     int die = -1;      // 0 or 1; -1 for an extra action, purchase or turn end
     int depot = -1;    // 0..5, or 6 for the black depot
-    int tile = -1;     // index in depot for Take/Buy, or storage for Place
+    int tile = -1;     // depot/storage index, or the building kind for Copy
     int cell = -1;     // index on board()
     int discard = -1;  // full storage: which existing tile to replace
     int good = -1;     // 0..5 for Sell
@@ -65,11 +66,11 @@ struct FinalPoints {
 };
 
 struct Player {
-    int map = 1;                                   // original-edition duchy, 1..9
+    int map = 1;                                   // internal id, use boardLabel for display
     std::array<std::optional<Tile>,37> estate{};
     std::vector<Tile> storage;
     std::array<int,6> goods{}, sold{}, bonuses{};  // bonus: 0=none, 1=large, 2=small
-    std::array<bool,27> knowledge{};               // keyed by printed tile number
+    std::array<bool,30> knowledge{};               // keyed by printed tile number
     std::array<int,2> dice{};                      // actual roll, even after use
     std::array<bool,2> used{};
     int workers = 0, silver = 1, score = 0, ships = 0, trackTie = 0;
@@ -81,7 +82,8 @@ struct Player {
 struct PlacementIndex {
     const BoardIndex& board;
     CellMask occupied = 0, open = 0;
-    std::array<CellMask, 9> blockedCities{}; // keyed by building kind
+    std::array<CellMask, Crane + 1> blockedCities{}; // keyed by building kind
+    CellMask innRegions = 0;
 
     explicit PlacementIndex(const BoardIndex& geometry) : board(geometry) {}
 
@@ -89,9 +91,11 @@ struct PlacementIndex {
         occupied |= cellBit(cell);
         open = (open | board.adjacent[cell]) & ~occupied;
         if (tile.color == Color::Building) blockedCities[tile.kind] |= board.region[cell];
+        if (tile.color == Color::Inn) innRegions |= board.region[cell];
     }
 
     CellMask allowed(const Player& p, const Tile& tile) const {
+        if (tile.color == Color::Inn) return ((cellBit(37) - 1) & ~innRegions);
         CellMask sites = board.colors[static_cast<int>(tile.color)];
         if (tile.color == Color::Building && !p.knowledge[1]) sites &= ~blockedCities[tile.kind];
         return sites;
@@ -101,6 +105,7 @@ struct PlacementIndex {
 // Everything needed for deterministic actions, including settlement.
 // Candidate moves and turn plans can copy this without cloning a random world.
 struct PublicState {
+    int expansions = 0;
     std::vector<Player> players;
     int active = 0, phase = 1, round = 1, whiteDie = 1;
     bool finished = false, bought = false;
@@ -121,7 +126,7 @@ struct State : PublicState {
 
 // Per seat: a zero-based castle cell, -1 for default, or -2 for the expert pick (duels only).
 State newGame(int count, std::uint32_t seed, const std::vector<int>& maps = {},
-              const std::vector<int>& castles = {});
+              const std::vector<int>& castles = {}, int expansions = 0);
 std::vector<Action> legalActions(const PublicState& state);
 // Replace the contents while reusing the caller's storage during rollouts.
 void legalActions(const PublicState& state, std::vector<Action>& out);
@@ -150,7 +155,7 @@ PlacementPoints applyActionEffects(PublicState& state, const Action& action);
 std::string actionLabel(const State& state, const Action& action);
 FinalPoints endPoints(const Player& player);
 // For evaluators that have already counted the tiles on the estate.
-FinalPoints endPoints(const Player& player, const std::array<int, 9>& buildings, int animalTypes);
+FinalPoints endPoints(const Player& player, const BuildingCounts& buildings, int animalTypes);
 std::vector<int> ranking(const PublicState& state);
 std::vector<int> trackOrder(const PublicState& state);
 const std::array<std::vector<int>,37>& neighbors();

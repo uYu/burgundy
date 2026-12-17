@@ -26,7 +26,7 @@ struct Estate : PlacementIndex {
     CellMask partial = 0; // one head bit per started, incomplete region
     std::array<int, 37> regionFill{};
     std::array<int, 6> colorCount{};
-    std::array<int, 9> buildings{};
+    BuildingCounts buildings{};
     int species = 0;
 
     void add(int cell, const Tile& t) {
@@ -110,6 +110,7 @@ double knowledgeValue(const Player& p, const Estate& e, int id, double horizon) 
 
 double tileBenefit(const PublicState& s, const Player& p, const Estate& e, const Tile& t, double horizon) {
     switch (t.color) {
+    case Color::Inn: return 0;
     case Color::Castle: return 5.2;
     case Color::Ship: return 2 + 3 * horizon;
     case Color::Mine: return (6 - s.phase) * (p.knowledge[2] ? 2.5 : 1.5);

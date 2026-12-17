@@ -846,7 +846,7 @@ void rootPuctPriors() {
 }
 
 void estateGeometry() {
-    for (int map = 1; map <= 9; ++map) {
+    for (int map = 1; map <= boardCount; ++map) {
         const auto& cells = board(map);
         std::vector<int> castles;
         for (int i = 0; i < 37; ++i) if (cells[i].color == Color::Castle) castles.push_back(i);
@@ -887,6 +887,8 @@ void estateGeometry() {
             }
         }
         check(groupIndex == index.groups.size() && counts == index.colorSize, "Incorrect region or color totals");
+        check(counts == std::array<int,6>{4,6,3,6,12,6}, "Unexpected estate terrain distribution");
+        for (int i : expertCastleStarts(map)) check(cells.at(i).color == Color::Castle, "Illegal automatic start");
         State s = newGame(2, 1234, {map, map}, {castles.front(), castles.back()});
         for (int seat = 0; seat < 2; ++seat) {
             const int start = seat == 0 ? castles.front() : castles.back();
@@ -920,22 +922,23 @@ void estateGeometry() {
 void indexedPlacements() {
     // Compare every bit against the single-cell rule while growing the
     // estate. Knowledge 1 can lift a city restriction without rebuilding it.
-    for (int map = 1; map <= 9; ++map) {
+    for (int map = 1; map <= boardCount; ++map) {
         Player p;
         p.map = map;
         PlacementIndex index(boardIndex(map));
         for (int step = 0; step < 37; ++step) {
             const int cell = (step * 13 + map) % 37;
             const Color terrain = board(map)[cell].color;
-            const Tile tile{terrain, terrain == Color::Building ? 1 + step % 8 : 1};
+            const Tile tile = step % 7 == 3 ? Tile{Color::Inn}
+                : Tile{terrain, terrain == Color::Building ? 1 + step % Crane : 1};
             p.estate[cell] = tile;
             index.add(cell, tile);
             for (bool allowDuplicates : {false, true}) {
                 p.knowledge[1] = allowDuplicates;
                 for (int i = 0; i < 37; ++i) {
                     const auto color = board(map)[i].color;
-                    for (int kind = 1; kind <= (color == Color::Building ? 8 : 1); ++kind) {
-                        const Tile candidate{color, kind};
+                    for (int kind = 0; kind <= (color == Color::Building ? Crane : 1); ++kind) {
+                        const Tile candidate = kind ? Tile{color, kind} : Tile{Color::Inn};
                         const bool open = index.open & index.allowed(p, candidate) & cellBit(i);
                         check(open == canPlaceTile(p, candidate, i), "Incremental placement mask disagrees with rules");
                     }
@@ -1068,6 +1071,109 @@ void competingStorageSites() {
     }
 }
 
+void expansionRules() {
+    for (int flags = 0; flags <= AllExpansions; ++flags) {
+        const auto bags = supply(flags);
+        const int extra = (flags & NewTiles) != 0, white = (flags & WhiteCastles) != 0;
+        check(int(bags[4].size()) == 40 + 6*white && int(bags[5].size()) == 20 + 2*extra + white &&
+              int(bags[6].size()) == 40 + 2*extra + 2*white, "Wrong expansion bag sizes");
+        State s = newGame(2, 714, {}, {}, flags);
+        check(s.depots[6].size() == 4 + unsigned(bool(flags & Inns)),
+              "Incorrect opening module selection");
+        for (int phase = 2; phase <= 5; ++phase) {
+            s.phase = phase;
+            revealRound(s);
+            check(int(s.depots[6].size()) == 4 + ((flags & Inns) ? phase : 0), "Inn stack replaced or cleared");
+        }
+    }
+    auto place = [](State& s, Tile t, int cell) {
+        auto& p = s.players[s.active];
+        p.storage = {t};
+        p.dice[0] = board(p.map)[cell].die;
+        p.used[0] = false;
+        apply(s, requireAction(s, [=](Action a){return a.die == 0 && a.kind == Kind::Place && a.cell == cell;}));
+    };
+    State white = newGame(2, 77, {}, {}, WhiteCastles);
+    auto& w = white.players[white.active];
+    w.workers = 1;
+    white.whiteDie = 1;
+    place(white, {Color::Building, WhiteCastle}, 11);
+    check(white.effect == Effect::WhiteCastle, "Missing white castle action");
+    Player city;
+    city.estate[22] = Tile{Color::Building, WhiteCastle};
+    check(!canPlaceTile(city, {Color::Building, WhiteCastle}, 23), "Duplicate white castle allowed");
+    city.knowledge[1] = true;
+    check(canPlaceTile(city, {Color::Building, WhiteCastle}, 23), "Knowledge 1 should allow duplicate white castle");
+    check(!hasAction(white, [](Action a){return a.kind == Kind::Take && a.depot == 3;}), "Free white die adjustment");
+    apply(white, requireAction(white, [](Action a){
+        return a.kind == Kind::Take && a.depot == 5 && a.workers == 1 && a.die == -1;
+    }));
+    check(w.workers == 0 && !w.used[1] && white.whiteDie == 1 && white.effect == Effect::None,
+          "White action spent a natural die or altered white die");
+    w.knowledge[29] = true;
+    check(endPoints(w).knowledge == 4, "White castle score");
+
+    State crane = newGame(2, 77, {}, {}, NewTiles);
+    auto& c = crane.players[crane.active];
+    place(crane, {Color::Building, Crane}, 11);
+    check(crane.effect == Effect::Crane && legalActions(crane).size() == 9, "Crane must offer eight effects and skip");
+    apply(crane, requireAction(crane, [](Action a){return a.kind == Kind::Copy && a.tile == Bank;}));
+    c.knowledge[16] = c.knowledge[17] = true;
+    check(c.silver == 3 && endPoints(c).knowledge == 4, "Crane copy and one final scoring choice");
+    c.knowledge[28] = true;
+    for (int i = 0; i < 2; ++i)
+        apply(crane, requireAction(crane, [](Action a){return a.kind == Kind::Hire;}));
+    check(c.silver == 1 && c.workers == 5 && !c.used[1] && !crane.bought, "Worker exchange consumed a die or purchase");
+    auto& other = crane.players[1-crane.active];
+    other.knowledge[27] = true;
+    check(trackOrder(crane).front() != crane.active && crane.order.front() == crane.active, "Bridge timing");
+    ++c.ships;
+    check(trackOrder(crane).front() == crane.active, "Bridge must only win ties");
+
+    State chain = newGame(2, 126, {}, {}, NewTiles | WhiteCastles);
+    auto& builder = chain.players[chain.active];
+    builder.used[1] = true;
+    builder.knowledge[13] = builder.knowledge[14] = builder.knowledge[28] = builder.knowledge[29] = true;
+    builder.workers = 0;
+    chain.whiteDie = 1;
+    place(chain, {Color::Building, Crane}, 11);
+    apply(chain, requireAction(chain, [](Action a){ return a.kind == Kind::Copy && a.tile == WhiteCastle; }));
+    apply(chain, requireAction(chain, [](Action a){ return a.kind == Kind::Hire; }));
+    check(chain.effect == Effect::WhiteCastle && !builder.silver && builder.workers == 2 &&
+          endPoints(builder).knowledge == 4, "Hiring should preserve the copied white die and ignore recruit bonuses");
+    apply(chain, requireAction(chain, [](Action a){ return a.kind == Kind::Take && a.depot == 2; }));
+    check(!builder.workers && builder.storage.size() == 1 && chain.turnIndex == 1,
+          "White die action after both personal dice should end the turn");
+
+    State flock = newGame(2, 7, {}, {}, NewTiles);
+    auto& farmer = flock.players[flock.active];
+    farmer.estate[4] = Tile{Color::Pasture, Cow, 4};
+    farmer.estate[9] = Tile{Color::Pasture, Pig, 3};
+    place(flock, {Color::Pasture, Geese, 2}, 5);
+    check(farmer.score == 6, "Geese should rescore only the highest herd");
+    place(flock, {Color::Pasture, Pig, 2}, 10);
+    farmer.knowledge[24] = true;
+    check(farmer.score == 13 && endPoints(farmer).knowledge == 12, "Geese repeated scoring and species");
+
+    State inn = newGame(2, 111, {}, {}, Inns);
+    auto& host = inn.players[inn.active];
+    host.silver = 2;
+    apply(inn, requireAction(inn, [&](Action a){return a.kind == Kind::Buy && inn.depots[6][a.tile].color == Color::Inn;}));
+    check(inn.bought && !host.silver && host.storage.front().color == Color::Inn, "Inn purchase");
+    place(inn, {Color::Inn}, 17);
+    host.storage = {{Color::Inn}};
+    host.workers = 3;
+    check(inn.effect == Effect::None && !host.ships && !canPlaceTile(host, {Color::Inn}, 16) &&
+          canPlaceTile(host, {Color::Inn}, 19), "Inn placement restriction or ship effect");
+    check(!hasAction(inn, [](Action a){return a.kind == Kind::Place && a.cell == 16;}), "Two inns in one area");
+    host.estate[15] = Tile{Color::Ship};
+    host.storage = {{Color::Ship}};
+    auto gain = applyActionEffects(inn, Action{Kind::Place, 1, -1, 0, 16});
+    check(gain.region == 20 && host.ships == 1, "Three spaces with an inn should score as four");
+    check(boardLabel(10) == "10a" && boardLabel(17) == "10h" && boardLabel(18) == "14" &&
+          board(18)[0].die == 2 && board(18)[18].die == 3, "Incorrect expansion identifiers or dice");
+}
+
 struct Timing {
     int count = 0;
     double totalMs = 0, maxMs = 0;
@@ -1180,6 +1286,7 @@ int main() {
         reserveValues();
         competingStorageSites();
         estateGeometry();
+        expansionRules();
         for (int count = 2; count <= 4; ++count) {
             for (int seed = 1; seed <= 5; ++seed) fullMatch(count, seed, false, timings);
             fullMatch(count, 711 + count, true, timings);
