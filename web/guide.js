@@ -17,8 +17,9 @@ const rules = {
       <h4>每回合一次的黑市购买</h4>
       <p>花 2 银币从黑市选一块地块放入预备区，保留两颗骰子的行动。你可以在第一颗骰子之前、两颗骰子之间，或第二颗骰子及其效果结算完毕后购买。</p>
       <details><summary>开局、补给与行动顺位</summary>
-        <p>标准开局使用 1 号庄园，在中央放置起始城堡。自选开局可以为每位领主分别选择 1 至 9 号庄园和其中一处城堡格。每人领取 3 枚随机货物和 1 银币。随机决定首位玩家，此后按座次依次获得 1、2、3、4 名工人。起始城堡在开局时不触发效果或得分。</p>
-        <p>双人自选开局中，AI 默认采用「高手选址」。预览图上的「先」「后」标出对应顺位的高手常用起点，两个顺位相同时显示星号。点选城堡格可直接指定起点。</p>
+        <p>标准开局使用 1 号庄园的中央城堡。新对局中可以共用一张扩展版图，也可以选「自选」为每位领主分别指定庄园和城堡。共有基础版 1–9 号、Spielbox 10a–10h 号及德国锦标赛 14 号可选。任意版图都可勾选「板块扩展包」，一起加入新六角片和白城堡。</p>
+        <p>双人自选开局中，AI 在基础图上按高手常用起点选址，在扩展图上按地形推荐。预览图的「先」「后」对应开局顺位，两个起点相同时显示星号。点选城堡格可直接指定起点。</p>
+        <p>每人领取 3 枚随机货物和 1 银币。随机决定首位玩家，此后按座次依次获得 1、2、3、4 名工人。起始城堡在开局时不触发效果或得分。</p>
         <p>游戏共 A 至 E 五个阶段，每阶段五轮。阶段开始时更换所有货仓和黑市的六角地块，留下货仓中积存的货物，并公开本阶段的五枚货物。三人局的 6 号仓额外格在 A、C、E 阶段放城堡，在 B、D 阶段放矿山。</p>
         <p>每轮开始时全员同时掷两骰，另掷一颗公共白骰，将本轮货物送到白骰指定的仓。依照本轮行动顺位，每人连续使用两骰。建船可以改善下一轮的顺位，同格时后来抵达者在前。第五轮结束后先结算矿山收入，再开始下一阶段或终局。</p>
       </details>
@@ -34,7 +35,15 @@ const rules = {
         <li><strong>建筑 · 米色</strong>　同一片连续米色区域组成一座城镇，每种建筑限一座。放置时获得一次建筑效果。</li>
         <li><strong>知识 · 黄</strong>　放入庄园后生效。1 至 14 号改变游戏中的行动或收益，15 至 26 号提供终局得分。</li>
       </ul>
-      <details><summary>八种建筑</summary>
+      <details><summary>板块扩展包 · 新六角片与白城堡</summary>
+        <p><strong>起重机</strong>　选择一种建筑效果立即使用。启用白城堡时也能选它。终局若有建筑计分知识，起重机可另选一种对应建筑计 4 分，最多算一次。</p>
+        <p><strong>鹅</strong>　两只鹅计 2 分，自动重计同一牧场里得分最高的一种牲畜。之后在这片牧场放入任何牲畜，鹅都再次计分。结算知识 24 时，鹅独算一种。</p>
+        <p><strong>知识 27</strong>　与其他领主在顺位轨上同格时优先。已确定的本轮行动顺序不变。</p>
+        <p><strong>知识 28</strong>　自己回合内可以反复用 1 银币换 2 名工人，不用骰子，不占购买次数，也不触发招募奖励。</p>
+        <p><strong>白城堡</strong>　共 8 座。建在米色城镇，立即按本轮公共白骰的点数额外行动一次。可以用工人调点，白骰原点数不变。</p>
+        <p><strong>知识 29</strong>　终局每座白城堡得 4 分。</p>
+      </details>
+      <details><summary>基础版八种建筑</summary>
         <ul>
           <li><strong>仓库</strong>　免费选择一种货物，按正常出售规则卖掉整叠。</li>
           <li><strong>木工作坊</strong>　从任意编号货仓领取一块建筑。</li>
@@ -88,12 +97,12 @@ const rules = {
       <ul>
         <li>每枚未售货物 1 分，每枚剩余银币 1 分。</li>
         <li>每两名剩余工人 1 分，余下单数工人舍去。</li>
-        <li>结算已建造的 15–26 号知识地块。仍在预备区的六角地块得 0 分。</li>
+        <li>结算庄园内的 15–26 号知识，启用白城堡时还结算 29 号。仍在预备区的六角地块得 0 分。</li>
       </ul>
       <p><strong>同分判定</strong>　先比较庄园空格数，空格较多者胜。仍然相同时，最终顺位轨道上行动较晚者胜。</p>
       <details><summary>采用的版本与规则来源</summary>
-        <p>本游戏采用 2011 年经典基础版的九幅庄园。2019 版将知识 15、26 的奖励分别调整为 2、3 分，并允许持有知识 6 的玩家用两名工人购买。这里沿用初版的 3 分、2 分与两银币购买。棋桌使用典藏版酒红色城堡，三张知识牌按初版能力标记。初版英文书的同分文字印反，按德文原版取空格较多者。</p>
-        <p><a href="https://fgbradleys.com/wp-content/uploads/castles-of-burgundy-2011.pdf" target="_blank" rel="noopener noreferrer">2011 英文规则书</a> · <a href="https://www.yucata.de/en/Rules/CastlesOfBurgundy2#ch_13" target="_blank" rel="noopener noreferrer">九幅庄园版图</a> · <a href="https://www.ggnf.de/spielanleitungen/burgen-von-burgund/burgen-von-burgund.pdf" target="_blank" rel="noopener noreferrer">德文原版规则书</a> · <a href="https://en.boardgamearena.com/gamepanel?game=castlesofburgundy" target="_blank" rel="noopener noreferrer">版本差异及同分勘误</a></p>
+        <p>基础规则沿用 2011 年版。2019 版将知识 15、26 的奖励分别调整为 2、3 分，并允许持有知识 6 的玩家用两名工人购买。这里沿用初版的 3 分、2 分与两银币购买。棋桌使用典藏版酒红色城堡，三张知识牌按初版能力标记。初版英文书的同分文字印反，按德文原版取空格较多者。</p>
+        <p><a href="https://fgbradleys.com/wp-content/uploads/castles-of-burgundy-2011.pdf" target="_blank" rel="noopener noreferrer">2011 英文规则书</a> · <a href="https://www.yucata.de/en/Rules/CastlesOfBurgundy2#ch_13" target="_blank" rel="noopener noreferrer">庄园版图</a> · <a href="https://product-files.ravensburger.cloud/manuals/664462.pdf" target="_blank" rel="noopener noreferrer">扩展规则</a> · <a href="https://www.ggnf.de/spielanleitungen/burgen-von-burgund/burgen-von-burgund.pdf" target="_blank" rel="noopener noreferrer">德文原版规则书</a> · <a href="https://en.boardgamearena.com/gamepanel?game=castlesofburgundy" target="_blank" rel="noopener noreferrer">版本差异及同分勘误</a></p>
       </details>
     </section>`,
 }
@@ -104,7 +113,7 @@ const tabs = [
   ['score', '计分与胜负'],
 ]
 
-export function guide(section = 'play') {
+export function guide(section = 'play', expansions) {
   const active = tabs.some(([key]) => key === section) ? section : 'play'
   const buttons = tabs
     .map(([key, title]) => {
@@ -112,5 +121,10 @@ export function guide(section = 'play') {
       return `<button type="button" class="${selected ? 'on' : ''}" data-cmd="guide:${key}" aria-pressed="${selected}">${title}</button>`
     })
     .join('')
-  return `<div class="guide"><nav class="guide-tabs" aria-label="规则章节">${buttons}</nav>${rules[active]}</div>`
+  const inns = active === 'tiles' && expansions?.inns ? `
+    <section><details><summary>本局旧版扩展 · 客栈</summary>
+      <p>每阶段黑市增加 1 间客栈，未售出的保留。按正常购买规则花 2 银币购入。建造时可选任意颜色，仍须满足相邻和骰点要求，每个连通区域最多 1 间。</p>
+      <p>客栈可填满颜色并争夺奖牌，不触发所占地形的效果或收入。该区域完成时按多 1 格计算面积分，最多按 8 格计。</p>
+    </details></section>` : ''
+  return `<div class="guide"><nav class="guide-tabs" aria-label="规则章节">${buttons}</nav>${rules[active]}${inns}</div>`
 }

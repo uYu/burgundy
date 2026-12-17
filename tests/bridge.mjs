@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { build } from '../scripts/build.mjs'
 import { castleOpening, duelPresets, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
 import { decisionHints, depotTileActions } from '../web/decision.js'
-import { art } from '../web/view.js'
+import { art, market } from '../web/view.js'
 import { existsSync } from 'node:fs'
 
 const bin = build()
@@ -382,7 +382,72 @@ test('Expert picks coexist with manual and default sites and replay without extr
   assert.equal(call(0, [], [1, 1, 6, -1, -3], 2, 2).status, 1)
   assert.equal(call(0, [], [1, 1, 6, 5, -1, -2, -1], 2, 3).status, 1)
 })
-test('All 49 tile faces resolve to local artwork', () => {
+test('Expanded setup preserves classic replays and uses all 18 layouts', () => {
+  const classic = call(0, [0, 0], [0], 1, 2).data
+  const current = call(0, [0, 0], [2, 0, 1, 1, -1, -1], 1, 2).data
+  assert.deepEqual(current.boardLabels.slice(9), ['10a', '10b', '10c', '10d', '10e', '10f', '10g', '10h', '14'])
+  assert.equal(current.boards.length, 18)
+  assert.ok(current.boards.every(board => board.length === 37))
+  for (const key of ['boards', 'boardLabels', 'expertStarts']) current[key] = current[key].slice(0, 9)
+  assert.deepEqual(current, classic)
+  for (const config of [[2, 8, 1, 1, -1, -1], [2, 0, 19, 1, -1, -1]]) {
+    assert.equal(call(0, [], config, 1, 2).status, 1)
+  }
+})
+test('Module flags, mixed layouts and AI actions survive replay', () => {
+  for (let mask = 0; mask < 8; mask++) {
+    const config = [2, mask, 10, 18, -1, -2]
+    const { status, data } = call(0, [], config, 1, 2)
+    assert.equal(status, 0)
+    assert.deepEqual(data.expansions, { tiles: !!(mask & 1), whiteCastles: !!(mask & 2), inns: !!(mask & 4) })
+    assert.deepEqual(data.players.map(p => p.map), [10, 18])
+    assert.equal(data.depots[6].filter(t => t.color === 6).length, Number(data.expansions.inns))
+    const { choice, ...after } = call(2, [], config, 1, 2).data
+    assert.ok(data.actions[choice])
+    assert.deepEqual({ choice: -1, ...after }, call(0, [choice], config, 1, 2).data)
+  }
+})
+test('Only building-scoring knowledge tiles link to the matching building artwork', () => {
+  const seen = new Map()
+  // Together these openings expose every building-scoring tile, including the white castle.
+  for (const seed of [3, 4, 8, 12, 15, 20, 33, 35, 38]) {
+    const { depots } = call(0, [], [2, 3, 1, 1, -1, -1], 1, 2, seed).data
+    for (const tile of depots.flat()) {
+      if (tile.scoringBuilding) seen.set(tile.name, tile.scoringBuilding)
+      else assert.doesNotMatch(tile.desc, /终局时，庄园内每座/)
+    }
+  }
+  assert.deepEqual(Object.fromEntries(seen), {
+    '知识 16': 1, '知识 17': 8, '知识 18': 2, '知识 19': 3, '知识 20': 4,
+    '知识 21': 5, '知识 22': 6, '知识 23': 7, '知识 29': 9,
+  })
+})
+test('Unbought inns share one market position with the actual engine index', () => {
+  const state = call(0, [], [2, 4, 1, 1, -1, -1], 1, 2).data
+  const stock = state.depots[6]
+  const index = stock.length - 1
+  stock.push(stock[index], stock[index])
+  const html = market(state, 0, true)
+  assert.match(html, /黑市 · 客栈 ×3/)
+  assert.ok(html.includes(`data-cmd="depot:6:${index}"`))
+  assert.equal(html.match(/data-cmd="depot:6:/g).length, index + 1)
+})
+test('Expansion tiles and the legacy inn use their matching local WebP faces', () => {
+  for (const [key, tile] of [
+    ['a5-2', { color: 3, kind: 5, count: 2 }],
+    ['b9', { color: 4, kind: 9 }],
+    ['b10', { color: 4, kind: 10 }],
+    ['k27', { color: 5, kind: 27 }],
+    ['k28', { color: 5, kind: 28 }],
+    ['k29', { color: 5, kind: 29 }],
+    ['inn', { color: 6 }],
+  ]) {
+    const file = `assets/tiles/${key}.webp`
+    assert.ok(art(tile).includes(`src="${file}"`), key)
+    assert.ok(existsSync(new URL('../web/' + file, import.meta.url)), file)
+  }
+})
+test('All 49 classic tile faces resolve to local artwork', () => {
   const tiles = [{ color: 0 }, { color: 1 }, { color: 2 }]
   for (let kind = 1; kind <= 4; kind++)
     for (let count = 2; count <= 4; count++)

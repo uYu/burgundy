@@ -26,6 +26,7 @@ function queryEngine(body) {
     level = 1,
     maps,
     castles,
+    expansions = {},
   } = JSON.parse(body)
   if (
     !integer(count, 2, 4) ||
@@ -37,19 +38,23 @@ function queryEngine(body) {
     !history.every((n) => integer(n, 0, 100000))
   )
     throw Error('对局参数有误。')
-  let config = [0]
+  const modules = ['tiles', 'whiteCastles', 'inns']
+  if (!expansions || typeof expansions !== 'object' || Array.isArray(expansions) ||
+      Object.entries(expansions).some(([key, on]) => !modules.includes(key) || typeof on !== 'boolean'))
+    throw Error('扩展设置无效。')
+  const mask = modules.reduce((n, key, i) => n | (expansions[key] ? 1 << i : 0), 0)
   if (maps !== undefined || castles !== undefined) {
     if (
       !Array.isArray(maps) ||
       !Array.isArray(castles) ||
       maps.length !== count ||
       castles.length !== count ||
-      !maps.every((n) => integer(n, 1, 9)) ||
+      !maps.every((n) => integer(n, 1, 18)) ||
       !castles.every((n) => integer(n, count === 2 ? -2 : -1, 36))
     )
       throw Error('版图或起始城堡参数错误。')
-    config = [1, ...maps, ...castles]
   }
+  const config = [2, mask, ...(maps ?? Array(count).fill(1)), ...(castles ?? Array(count).fill(-1))]
   const input =
     [count, seed, mode, level, history.length, ...history, ...config].join(
       ' ',

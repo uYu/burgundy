@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { test } from 'node:test'
 import { build } from '../scripts/build.mjs'
+import { guide } from '../web/guide.js'
+import { art } from '../web/view.js'
 
 // Extract one rendered element, including nested elements of the same type.
 function region(html, id) {
@@ -41,9 +43,12 @@ async function loadTable(seed = 5, history = [], config = {}) {
     },
   }
   const app = { ...surface, innerHTML: '' }
-  const dialog = { ...surface, showModal() { this.open = true } }
+  const dialog = { ...surface, showModal() { this.open = true }, close() { this.open = false } }
   const content = { ...surface, innerHTML: '' }
-  const form = { count: { value: save.count }, humans: { value: save.humans }, level: {} }
+  const form = {
+    ...surface, count: { value: save.count }, humans: { value: save.humans },
+    level: { value: save.level }, elements: { tilePack: { checked: false } },
+  }
   const document = {
     querySelector: (selector) => ({
       '#app': app, '#dialog': dialog, '#dialog-content': content, '#new-form': form,
@@ -70,7 +75,10 @@ async function loadTable(seed = 5, history = [], config = {}) {
         const request = JSON.parse(options.body)
         const { history, mode, level } = request
         requests.push(request)
-        const args = [2, seed, mode, level, history.length, ...history, 0]
+        const flags = request.expansions
+        const mask = (flags?.tiles ? 1 : 0) | (flags?.whiteCastles ? 2 : 0) | (flags?.inns ? 4 : 0)
+        const setup = flags ? [2, mask, 1, 1, -1, -1] : [0]
+        const args = [2, request.seed, mode, level, history.length, ...history, ...setup]
         state = JSON.parse(
           execFileSync(binary, { input: args.join(' ') + '\n' }),
         )
@@ -159,6 +167,10 @@ async function loadTable(seed = 5, history = [], config = {}) {
       handleClick({ detail: 1, target: { closest: () => button } })
       return region(content.innerHTML, 'new-form')
     },
+    submitNewGame(enabled) {
+      form.elements.tilePack.checked = enabled
+      return form.onsubmit({ preventDefault() {} })
+    },
     step,
     cancelChoice,
     pickPayment,
@@ -174,6 +186,32 @@ async function loadTable(seed = 5, history = [], config = {}) {
     },
   }
 }
+
+test('New games offer a single tile pack without inns and preserve old saves until submit', async () => {
+  const legacy = { tiles: true, whiteCastles: false, inns: true }
+  const table = await loadTable(5, [0], { expansions: legacy })
+  assert.deepEqual(table.state.expansions, legacy)
+  assert.match(table.html, /新六角片 · 客栈/)
+  assert.match(guide('tiles', legacy), /客栈/)
+  const form = table.newGameForm()
+  assert.equal(form.match(/type="checkbox"/g).length, 1)
+  assert.match(form, /板块扩展包/)
+  for (const kind of [10, 9]) {
+    assert.ok(form.includes(art({ color: 4, kind })), 'Setup must show the same crane and white castle as the board')
+  }
+  assert.doesNotMatch(form, /客栈|可自由组合|name="(?:tiles|whiteCastles|inns)"/)
+  assert.deepEqual(table.saved.expansions, legacy)
+  for (const enabled of [true, false]) {
+    await table.submitNewGame(enabled)
+    const expected = { tiles: enabled, whiteCastles: enabled, inns: false }
+    assert.deepEqual(table.saved.expansions, expected)
+    assert.deepEqual(table.state.expansions, expected)
+    assert.ok(table.state.depots[6].every(tile => tile.color !== 6))
+    assert.ok(table.html.includes(enabled ? '板块扩展包' : '经典基础版'))
+    assert.doesNotMatch(guide('tiles', expected), /客栈/)
+    assert.equal(table.newGameForm().includes('name="tilePack" checked'), enabled)
+  }
+})
 
 test('Only three difficulties remain and old model saves resume at advanced level', async () => {
   for (const level of [0, 1, 2, 3, 4]) {

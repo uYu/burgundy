@@ -44,6 +44,9 @@ template<class Seq> void numbers(ostream& out, const Seq& seq) {
 void tile(ostream& o, const Tile& t) {
     o << "{\"color\":" << int(t.color) << ",\"kind\":" << t.kind << ",\"count\":" << t.count << ",\"name\":";
     quoted(o, tileName(t));
+    if (t.color == Color::Knowledge) {
+        if (int kind = scoringBuilding(t.kind)) o << ",\"scoringBuilding\":" << kind;
+    }
     o << ",\"desc\":"; quoted(o, tileDescription(t)); o << '}';
 }
 void player(ostream& o, const Player& p) {
@@ -58,7 +61,7 @@ void player(ostream& o, const Player& p) {
     auto f = p.finalPoints;
     o << ",\"finalPoints\": [" << f.goods << ',' << f.silver << ',' << f.workers << ',' << f.knowledge << "]}";
 }
-constexpr const char* kinds[] = {"take","place","sell","workers","buy","collect","skip","end"};
+constexpr const char* kinds[] = {"take","place","sell","workers","buy","collect","skip","end","hire","copy"};
 void action(ostream& o, const State& s, const Action& a) {
     o << "{\"kind\":\"" << kinds[int(a.kind)] << "\",\"die\":" << a.die << ",\"depot\":" << a.depot
       << ",\"tile\":" << a.tile << ",\"cell\":" << a.cell << ",\"good\":" << a.good << ",\"workers\":" << a.workers
@@ -76,20 +79,28 @@ void play(State& s, const std::vector<Action>& choices, int index, std::vector<E
     log.push_back(e);
 }
 void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int choice,
-              const RootTrialStats* stats, long long elapsedUs) {
+              const RootTrialStats* stats, long long elapsedUs, int catalogSize) {
     o << "{\"choice\":" << choice << ",\"phase\":" << s.phase << ",\"round\":" << s.round << ",\"active\":" << s.active
       << ",\"finished\":" << (s.finished?"true":"false") << ",\"bought\":" << s.bought << ",\"effect\":" << int(s.effect) << ",\"white\":" << s.whiteDie;
     o << ",\"order\":"; numbers(o,s.order);
     o << ",\"track\":"; numbers(o,trackOrder(s));
     o << ",\"phaseGoods\":"; numbers(o,s.phaseGoods);
     o << ",\"ranking\":"; numbers(o,ranking(s));
-    o << ",\"expertStarts\":[";
-    for (int map=1; map<=9; ++map) {
+    o << ",\"expansions\":{\"tiles\":" << ((s.expansions & NewTiles) ? "true" : "false")
+      << ",\"whiteCastles\":" << ((s.expansions & WhiteCastles) ? "true" : "false")
+      << ",\"inns\":" << ((s.expansions & Inns) ? "true" : "false") << "}";
+    o << ",\"boardLabels\":[";
+    for (int map=1; map<=catalogSize; ++map) {
+        if (map>1) o << ',';
+        quoted(o, boardLabel(map));
+    }
+    o << "],\"expertStarts\":[";
+    for (int map=1; map<=catalogSize; ++map) {
         if (map>1) o << ',';
         numbers(o, expertCastleStarts(map));
     }
     o << "],\"boards\":[";
-    for (int map=1; map<=9; ++map) {
+    for (int map=1; map<=catalogSize; ++map) {
         if (map>1) o << ',';
         array(o,board(map),[&](const Cell& c){ o << '[' << c.q << ',' << c.r << ',' << c.die << ',' << int(c.color) << ']'; });
     }
@@ -228,16 +239,21 @@ int main(int argc, char** argv) {
         std::vector<int> history(size), maps, castles;
         for(int& index : history)
             if(!(std::cin>>index)) throw std::runtime_error("存档不完整。");
-        int custom = 0;
-        if(std::cin >> custom && custom == 1) {
+        // 0/1 keep the original catalog and seed sequence for saved series.
+        // 2 carries a module mask and one board and castle for every seat.
+        int custom = 0, expansions = 0;
+        if(std::cin >> custom && custom != 0) {
+            if (custom != 1 && custom != 2) throw std::runtime_error("开局设置无效。");
+            if (custom == 2 && (!(std::cin >> expansions) || (expansions & ~AllExpansions)))
+                throw std::runtime_error("扩展设置无效。");
             maps.resize(count); castles.resize(count);
             for(int& id : maps)
-                if(!(std::cin >> id) || id<1 || id>9) throw std::runtime_error("公国编号无效。");
+                if(!(std::cin >> id) || id<1 || id>boardCount) throw std::runtime_error("公国编号无效。");
             for(int& cell : castles)
                 if(!(std::cin >> cell) || cell < (count == 2 ? -2 : -1) || cell >= 37)
                     throw std::runtime_error("城堡位置无效。");
         }
-        State s=newGame(count,seed,maps,castles);
+        State s=newGame(count,seed,maps,castles,expansions);
         std::vector<Entry> log;
         for(int index : history) play(s,legalActions(s),index,log);
         RootTrialStats stats;
@@ -246,7 +262,8 @@ int main(int argc, char** argv) {
         int choice=mode?choose_action(s,level,budget,version,report):-1;
         const auto elapsed = std::chrono::steady_clock::now() - start;
         if(mode==2 && choice>=0) play(s,legalActions(s),choice,log);
-        snapshot(std::cout,s,log,choice,report,std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+        snapshot(std::cout,s,log,choice,report,std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count(),
+                 custom == 2 || s.abilityModel ? boardCount : originalBoards);
     } catch (const std::exception& e) {
         std::cout << "{\"error\":";
         quoted(std::cout,e.what());

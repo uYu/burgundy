@@ -25,6 +25,7 @@ export function art(t) {
     'a' + t.kind + '-' + t.count,
     'b' + t.kind,
     'k' + t.kind,
+    'inn',
   ][t.color]
   const base =
     '<img class="tile-art" src="assets/tiles/' + key + '.webp" alt="">'
@@ -128,7 +129,9 @@ function panelHeading(mark, text, aside = '') {
 function tileHelp(tile, label) {
   const name = escape(label)
   if (!tile?.desc) return `aria-label="${name}" title="${name}"`
-  return `aria-label="${name}" data-tile-name="${escape(tile.name)}"${tile.color === 5 ? ` data-knowledge="${tile.kind}"` : ''} aria-description="${escape(tile.desc)}"`
+  const knowledge = tile.color === 5 ? ` data-knowledge="${tile.kind}"` : ''
+  const building = tile.scoringBuilding ? ` data-scoring-building="${tile.scoringBuilding}"` : ''
+  return `aria-label="${name}" data-tile-name="${escape(tile.name)}"${knowledge}${building} aria-description="${escape(tile.desc)}"`
 }
 export function board(
   s,
@@ -262,7 +265,7 @@ export function board(
     (readOnly ? '' : ` id="estate-map${paired ? '-' + seat : ''}"`) +
     '>' +
     resources +
-    '<span class="map-number">第 ' + p.map + ' 号公国' +
+    '<span class="map-number">第 ' + (s.boardLabels?.[p.map - 1] ?? p.map) + ' 号公国' +
     `</span><span class="compass" aria-hidden="true">N<span>✧</span></span><div class="hexmap${selectedTile ? ' placing' : ''}">` +
     hexes +
     '</div></div>' +
@@ -362,6 +365,8 @@ export const actionNames = {
   place: '建造地块',
   sell: '出售货物',
   workers: '招募工人',
+  hire: '银币换工人',
+  copy: '选择建筑效果',
   buy: '银币购买',
   collect: '装载货物',
   skip: '放弃奖励',
@@ -376,6 +381,8 @@ export const effectNames = [
   '集市',
   '市政厅',
   '船只',
+  '白城堡',
+  '起重机',
 ]
 
 export function placementPicker(s, selected, slot = -1) {
@@ -452,6 +459,7 @@ export function actionConfirmation(s, index, busy = false) {
   if (a.kind === 'buy') cost = '支付 2 枚银币'
   else if (a.die >= 0)
     cost = `使用第 ${a.die + 1} 枚骰子（${p.dice[a.die]} 点）`
+  else if (s.effect === 8) cost = `白城堡奖励 · 白骰 ${s.white} 点`
   else cost = `${effectNames[s.effect]}奖励 · 免用骰子`
   if (a.workers) cost += ` · 花费 ${a.workers} 名工人`
 
@@ -487,6 +495,7 @@ export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = fa
   if (normal && !spent) {
     kinds = ['take', 'place', 'sell', 'workers']
     if (legal.some((a) => a.kind === 'buy')) kinds.push('buy')
+    if (legal.some((a) => a.kind === 'hire')) kinds.push('hire')
   } else kinds = [...new Set(legal.map((a) => a.kind))]
 
   const buttons = kinds
@@ -498,7 +507,7 @@ export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = fa
         reason = p.storage.length === 0 ? '预备区为空' : '当前无可建格'
       }
       const glyph =
-        { collect: 'ship', buy: 'silver', skip: 'arrow', end: 'arrow' }[kind] ||
+        { collect: 'ship', buy: 'silver', skip: 'arrow', end: 'arrow', copy: 'town', hire: 'workers' }[kind] ||
         kind
       return (
         '<button class="move" data-cmd="kind:' +
@@ -510,6 +519,7 @@ export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = fa
         icon(glyph, 18) +
         '<span>' +
         actionNames[kind] +
+        (kind === 'hire' ? '<small class="move-reason">1 银币换 2 人</small>' : '') +
         (reason ? '<small class="move-reason">' + reason + '</small>' : '') +
         '</span></button>'
       )
@@ -552,8 +562,10 @@ export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = fa
     .join('')
   let instruction
   if (!human) instruction = '对手正在选择行动。'
+  else if (s.effect === 8) instruction = `白城堡 · 使用白骰 ${s.white} 点额外行动，可用工人调点`
+  else if (s.effect === 9) instruction = '起重机 · 选择一种建筑效果，终局自动匹配计分知识'
   else if (s.effect) instruction = effectNames[s.effect] + '效果 · 选择额外行动'
-  else if (spent) instruction = '可以购买地块，或结束回合。'
+  else if (spent) instruction = kinds.includes('hire') ? '可用银币交易，或结束回合。' : '可以购买地块，或结束回合。'
   else if (nextDie < 0) instruction = '请选择可用骰子。'
   else {
     const face = p.dice[nextDie]
@@ -621,14 +633,16 @@ export function market(s, selected, human, method, g) {
     }
     const pieces = tiles
       .map((t, index) => {
+        if (t.color === 6 && tiles[index - 1]?.color === 6) return ''
+        const name = t.color === 6 ? t.name + ' ×' + (tiles.length - index) : t.name
         const available =
           depotTileActions(s, selected, depot, index, method).length > 0
         const quiet = human && !s.finished && !available
         const label =
-          (depot === 6 ? '黑市' : depot + 1 + ' 号货仓') + ' · ' + t.name
+          (depot === 6 ? '黑市' : depot + 1 + ' 号货仓') + ' · ' + name
         return `<button class="market-tile${quiet ? ' inspect-only' : ''}" data-cmd="depot:${depot}:${index}"
         ${tileHelp(t, label)}>
-        <span class="tile">${art(t)}</span><small>${escape(t.name)}</small>
+        <span class="tile">${art(t)}</span><small>${escape(name)}</small>
       </button>`
       })
       .join('')
@@ -699,7 +713,7 @@ export function market(s, selected, human, method, g) {
     '<div class="depot-area">' + (g ? publicTracks(s, g) : '') + '<div class="depots">' +
     rows +
     '</div></div>' +
-    `<section class="black-market" aria-label="黑市">
+    `<section class="black-market${s.depots[6].some(t => t.color === 6) ? ' with-inn' : ''}" aria-label="黑市">
       <div class="black-label">${icon('silver', 16)}<strong>黑市</strong><small>${blackPrice}</small></div>
       <div class="depot-tiles">${tilesIn(6)}</div>
     </section></section>`

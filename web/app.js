@@ -20,6 +20,7 @@ import {
   die,
 } from './view.js'
 import { guide } from './guide.js'
+import { activeRules, hasTilePack, tilePack } from './expansions.js'
 import { depotTileActions, loadsFrom } from './decision.js'
 import { attachTileTooltip } from './tile-tooltip.js'
 import { capturePieces, animatePieces } from './piece-motion.js'
@@ -77,12 +78,18 @@ let g = load(),
   clearMotion,
   storeWarn = false
 const human = () => s && !s.finished && s.active < g.humans
-function toast(msg) {
+function toast(msg, scoringBuilding) {
   const el = document.querySelector('#toast')
   el.textContent = msg
+  if (scoringBuilding) {
+    el.insertAdjacentHTML('afterbegin', `<span class="tile" aria-hidden="true">${art({ color: 4, kind: scoringBuilding })}</span>`)
+  }
   el.classList.add('show')
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => el.classList.remove('show'), 3200)
+}
+function inspectTile(tile) {
+  toast(tile.name + ' · ' + tile.desc, tile.scoringBuilding)
 }
 function save() {
   try {
@@ -105,6 +112,7 @@ async function request(config, mode = 0, signal) {
       history: config.history,
       maps: config.maps,
       castles: config.castles,
+      expansions: config.expansions,
       mode,
       level: mode === 1 ? 2 : config.level,
     }),
@@ -140,7 +148,7 @@ function render() {
       <span><i class="key-match"></i>同骰点</span><span><i class="key-ready">✓</i>可直接建造</span>
       <span><i class="key-adjust">1</i>调点工人数</span></div>` : '') +
     '<small>' + icon('check', 13) + (storeWarn ? '本局暂未保存' : '本机自动保存') +
-    ' · 经典基础版</small></footer></div>'
+    ' · ' + activeRules(s) + '</small></footer></div>'
   app.querySelector('.table-scroll').scrollTop = scrollTop
   if (tableChoice?.type === 'cell' && seat === s.active)
     app
@@ -364,16 +372,19 @@ const onDice = (a) => a.die < 0 || a.die === selected
 function actionTile(a) {
   if (a.kind === 'take' || a.kind === 'buy') return s.depots[a.depot][a.tile]
   if (a.kind === 'place') return s.players[s.active].storage[a.tile]
+  if (a.kind === 'copy') return { color: 4, kind: a.tile }
 }
 function actionButtons(choices, type) {
   const pickingMethod = type === 'payment'
   const btn = (i) => {
     const a = s.actions[i],
       t = actionTile(a)
-    let title = a.label.replace(/ · 骰 [1-6].*$/, '')
+    let title = a.label.replace(/ · (?:白)?骰 [1-6].*$/, '')
     let detail = a.die >= 0
       ? `使用 ${s.players[s.active].dice[a.die]} 点骰子`
       : a.kind === 'buy' ? '花费 2 枚银币' : '不消耗骰子'
+    if (s.effect === 8 && a.kind !== 'hire') detail = `使用白骰 ${s.white} 点`
+    if (a.kind === 'copy') detail = '仅复制效果，终局另计'
     if (pickingMethod) title = actionNames[a.kind]
     if (type === 'cell') {
       title = t.name
@@ -540,7 +551,7 @@ function tileAt(
 ) {
   const t = s.depots[depot]?.[index]
   if (!t || busy) return
-  if (!human()) return toast(t.name + ' · ' + t.desc)
+  if (!human()) return inspectTile(t)
   const choices = depotTileActions(s, selected, depot, index, method)
   if (!choices.length) {
     if (method === 'buy' || (depot === 6 && method !== 'take'))
@@ -588,7 +599,7 @@ function cellAt(i) {
   const held = seat === s.active && player.storage[tableChoice?.storage]
   if (t && held)
     return toast(`第 ${i + 1} 格已有「${t.name}」，手中仍是「${held.name}」。`)
-  if (t) return toast(t.name + ' · ' + t.desc)
+  if (t) return inspectTile(t)
   if (!human() || seat !== s.active)
     return toast('正在查看' + seatName(seat, g) + '的领地。')
   if (!player.storage.length) return toast('预备区为空，先从货仓拿取一块地块。')
@@ -602,7 +613,7 @@ function cellAt(i) {
   )
   if (!options.length && held) {
     const terrain = s.boards[player.map - 1][i][3]
-    if (terrain !== held.color)
+    if (held.color !== 6 && terrain !== held.color)
       return toast(`这里是${colors[terrain]}格。「${held.name}」需要放在${colors[held.color]}格。`)
     return toast(`「${held.name}」当前无法建在第 ${i + 1} 格，仍可选择其他落点。`)
   }
@@ -618,7 +629,7 @@ function cellAt(i) {
 function stockAt(i, keyboard) {
   const t = s.players[seat].storage[i]
   if (!t || busy) return
-  if (!human() || seat !== s.active) return toast(t.name + ' · ' + t.desc)
+  if (!human() || seat !== s.active) return inspectTile(t)
   if (tableChoice?.storage === i) return
   if (tableChoice?.slotActions) {
     const field = tableChoice.type === 'replace' ? 'discard' : 'tile'
@@ -842,7 +853,7 @@ function newGame() {
   }
   modal(
     '新对局',
-    '<form id="new-form"><p class="muted">经典基础版 · 共五个阶段</p><label>玩家人数<select name="count">' +
+    '<form id="new-form"><div class="setup-players"><label>玩家人数<select name="count">' +
       [2, 3, 4]
         .map(
           (i) =>
@@ -868,16 +879,32 @@ function newGame() {
             '</option>',
         )
         .join('') +
-      '</select></label>' +
+      '</select></label></div>' +
       (s
-        ? '<label>公国设置<select name="mapMode"><option value="standard">标准 · 一号公国</option><option value="custom">进阶 · 自选公国与城堡</option></select></label><div id="map-setup"></div>'
+        ? `<label class="setup-layout">公国版图<select name="mapMode">
+            <option value="standard">标准 · 一号公国</option>
+            <option value="custom">自选 · 分别设置版图与城堡</option>
+            ${s.boardLabels?.length > 9 ? '<optgroup label="扩展版图 · 全员共用">' +
+              s.boardLabels.slice(9).map((name, i) =>
+                `<option value="${i + 10}">${name} 号公国 · ${i === 8 ? '德国锦标赛' : 'Spielbox'}</option>`).join('') +
+              '</optgroup>' : ''}
+           </select></label><div id="map-setup"></div>`
         : '') +
+      `<label class="tile-pack">
+        <span class="pack-art" aria-hidden="true">
+          <span class="tile">${art({ color: 4, kind: 10 })}</span>
+          <span class="tile">${art({ color: 4, kind: 9 })}</span>
+        </span>
+        <span><strong>板块扩展包</strong><small>起重机、鹅、白城堡和知识 27–29</small></span>
+        <input type="checkbox" name="tilePack" ${hasTilePack(g?.expansions) ? 'checked' : ''}>
+      </label>` +
       (s && !s.finished && g.history.length
         ? '<p class="notice">开始后会替换本机当前的对局存档。</p>'
         : '') +
       '<button type="submit" class="primary wide">开始对局 ' +
       icon('arrow') +
       '</button></form>',
+    'setup-dialog',
   )
   const form = document.querySelector('#new-form')
   const mapConfig = Array.from({ length: 4 }, (_, i) => ({
@@ -892,9 +919,13 @@ function newGame() {
   function setupMaps() {
     if (!form.mapMode) return
     const area = form.querySelector('#map-setup')
-    if (form.mapMode.value !== 'custom') {
+    if (form.mapMode.value === 'standard') {
       area.innerHTML = ''
       return
+    }
+    const shared = Number(form.mapMode.value)
+    if (shared) for (const m of mapConfig) {
+      if (m.id !== shared) { m.id = shared; m.castle = undefined }
     }
     area.innerHTML = mapConfig
       .slice(0, +form.count.value)
@@ -922,22 +953,23 @@ function newGame() {
         return (
           '<div class="setup-seat"><h4>' +
           seatName(seat, { humans: +form.humans.value }) +
-          '</h4><label>庄园<select data-seat="' +
+          '</h4>' + (shared ? '' : '<label>庄园<select data-seat="' +
           seat +
           '" data-field="id">' +
           s.boards
             .map(
               (_, j) =>
-                '<option value="' +
+                (j === 9 ? '<optgroup label="扩展版图">' : '') + '<option value="' +
                 (j + 1) +
                 '" ' +
                 (m.id === j + 1 ? 'selected' : '') +
                 '>第 ' +
-                (j + 1) +
+                (s.boardLabels?.[j] ?? j + 1) +
                 ' 号公国</option>',
             )
             .join('') +
-          '</select></label><div class="setup-map" aria-label="选择起始城堡">' +
+          (s.boards.length > 9 ? '</optgroup>' : '') + '</select></label>') +
+          '<div class="setup-map" aria-label="选择起始城堡">' +
           cells
             .map(([q, r, d, c], i) => {
               const center = start === -1 && m.id === 1 && q === 0 && r === 0
@@ -981,7 +1013,7 @@ function newGame() {
           (m.id === 1 ? '默认 · 中央城堡' : '随机城堡格') +
           '</option>' +
           (+form.count.value === 2
-            ? `<option value="-2" ${start === -2 ? 'selected' : ''}>高手选址 · 按先后手</option>`
+            ? `<option value="-2" ${start === -2 ? 'selected' : ''}>${m.id > 9 ? '推荐选址 · 按地形' : '高手选址 · 按先后手'}</option>`
             : '') +
           options +
           '</select></label></div>'
@@ -990,7 +1022,8 @@ function newGame() {
       .join('')
   }
   if (form.mapMode) {
-    if (g?.maps) form.mapMode.value = 'custom'
+    if (g?.maps) form.mapMode.value = g.maps[0] > 9 && g.maps.every(id => id === g.maps[0])
+      ? String(g.maps[0]) : 'custom'
     form.mapMode.onchange = setupMaps
     form.querySelector('#map-setup').onchange = (e) => {
       const { seat, field } = e.target.dataset
@@ -1043,8 +1076,9 @@ function newGame() {
       count: +form.count.value,
       humans: +form.humans.value,
       level: +form.level.value,
+      expansions: tilePack(form.elements.tilePack.checked),
     }
-    if (form.mapMode?.value === 'custom') {
+    if (form.mapMode && form.mapMode.value !== 'standard') {
       config.maps = mapConfig.slice(0, config.count).map((m) => m.id)
       config.castles = mapConfig.slice(0, config.count).map(startFor)
     }
@@ -1118,7 +1152,7 @@ document.addEventListener('click', (e) => {
     return
   }
   if (cmd === 'rules' || cmd === 'guide') {
-    modal('规则手册', guide(x || 'play'), 'guide-dialog')
+    modal('规则手册', guide(x || 'play', s?.expansions), 'guide-dialog')
     return
   }
   if (cmd === 'reload') {
@@ -1232,7 +1266,8 @@ document.addEventListener('click', (e) => {
       const owner = Number(x)
       const p = s.players[owner]
       const t = (cmd === 'inspect-cell' ? p.estate : p.storage)[Number(y)]
-      toast(t ? t.name + ' · ' + t.desc : seatName(owner, g) + '的领地 · 第 ' + (Number(y) + 1) + ' 格')
+      if (t) inspectTile(t)
+      else toast(seatName(owner, g) + '的领地 · 第 ' + (Number(y) + 1) + ' 格')
       break
     }
     case 'storage':

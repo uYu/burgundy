@@ -214,28 +214,32 @@ test('Market, reserve and built tiles expose their own rule text for hover and f
   }
   const knowledge = {
     color: 5,
-    kind: 16,
-    name: '知识 16',
-    desc: '终局时，庄园内每座仓库得 4 分。',
+    kind: 23,
+    name: '知识 23',
+    scoringBuilding: 7,
+    desc: '终局时，庄园内每座市政厅得 4 分。',
   }
   s.depots[5] = [warehouse]
   s.depots[6] = [knowledge]
   s.players[0].storage = [knowledge]
   s.players[0].estate[0] = warehouse
+  s.players[0].estate[1] = knowledge
   const supply = market(s, 0, true)
   assert.equal((supply.match(/class="depot-vacant"/g) || []).length, 11)
-  assert.match(supply, /data-knowledge="16"/)
+  assert.match(supply, /data-knowledge="23"/)
   for (const [html, cmd, tile] of [
     [supply, 'depot:5:0', warehouse],
     [supply, 'depot:6:0', knowledge],
     [estate(s, { humans: 1 }, 0, 0, true), 'storage:0', knowledge],
     [board(s, 0, 0, true), 'cell:0', warehouse],
+    [board(s, 0, 0, true), 'cell:1', knowledge],
   ]) {
     const button = html.match(
       new RegExp('<button[^>]*data-cmd="' + cmd + '"[^>]*>'),
     )?.[0]
     assert.ok(button?.includes(`data-tile-name="${tile.name}"`))
     assert.ok(button.includes(`aria-description="${tile.desc}"`))
+    assert.equal(button.includes('data-scoring-building="7"'), tile === knowledge)
     assert.doesNotMatch(button, / title=/)
   }
 })

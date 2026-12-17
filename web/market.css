@@ -445,3 +445,11 @@
   .phase-strip:has(.phase-ship) { flex-wrap: wrap; }
   .phase-ship { min-width: min(280px, 100%); padding: 3px 6px; }
 }
+
+/* Unbought inns use a single additional stack in the black market. */
+.market[data-players='2'] .black-market.with-inn .depot-tiles { --columns: 5; }
+.market[data-players='3'] .black-market.with-inn .depot-tiles { --columns: 7; }
+.market[data-players='4'] .black-market.with-inn .depot-tiles { --columns: 9; }
+@media (min-width: 961px) {
+  .market .black-market.with-inn .market-tile .tile { max-width: 100%; }
+}

@@ -1,3 +1,5 @@
+import { art } from './view.js'
+
 // Overlays use viewport coordinates. A piece on the table can be inside the
 // window while hidden behind the scrollport's edge.
 export function overlayBounds(element) {
@@ -30,6 +32,7 @@ export function visibleRect(element, area) {
 }
 
 export function attachTileTooltip(app, tooltip) {
+  const building = tooltip.querySelector('.tile')
   const name = tooltip.querySelector('strong')
   const label = tooltip.querySelector('small')
   const effect = tooltip.querySelector('p')
@@ -45,7 +48,8 @@ export function attachTileTooltip(app, tooltip) {
     const bounds = visibleRect(anchor, area)
     if (!bounds) return hide()
     const margin = 8
-    tooltip.style.maxWidth = `min(18rem, ${area.right - area.left - margin * 2}px)`
+    const limit = anchor.dataset.scoringBuilding ? '22rem' : '18rem'
+    tooltip.style.maxWidth = `min(${limit}, ${area.right - area.left - margin * 2}px)`
     tooltip.style.maxHeight = `${area.bottom - area.top - margin * 2}px`
     const { width, height } = tooltip.getBoundingClientRect()
     const right = area.right - width - margin
@@ -68,8 +72,10 @@ export function attachTileTooltip(app, tooltip) {
   function show(tile) {
     if (!tile || tile === anchor) return
     anchor = tile
+    const kind = Number(tile.dataset.scoringBuilding)
+    building.innerHTML = kind ? art({ color: 4, kind }) : ''
     name.textContent = tile.dataset.tileName
-    label.textContent = tile.dataset.knowledge ? '知识地块编号 ' + tile.dataset.knowledge : '建造效果'
+    label.textContent = kind ? '建筑计分' : tile.dataset.knowledge ? '知识地块编号 ' + tile.dataset.knowledge : '建造效果'
     effect.textContent = tile.getAttribute('aria-description')
     tooltip.hidden = false
     position()
