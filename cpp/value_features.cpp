@@ -22,7 +22,9 @@ enum Feature {
 static_assert(FeatureCount == std::tuple_size<ValueFeatures>::value);
 
 constexpr int buildingSites = 6;
+constexpr int innSites = buildingSites + Crane;
 int siteType(const Tile& t) {
+    if (t.color == Color::Inn) return innSites;
     if (t.color == Color::Building) return buildingSites + t.kind - 1;
     return static_cast<int>(t.color);
 }
@@ -33,7 +35,7 @@ struct Sites {
     bool open = false;
     std::array<int, 2> minCost{1000, 1000};
     int bestCompletion = 0;
-    std::array<int, 5> herd{};
+    std::array<int, Geese + 1> herd{};
 };
 
 int animalGain(const Tile& t, const Sites& sites, const Player& player) {
@@ -77,13 +79,15 @@ ValueFeatures valueFeatures(const State& s, int seat) {
     f[EarnedScore] = p.score / 200.f;
     f[RemainingDieAdjustments] = p.workers * (p.knowledge[8] ? 2 : 1) / 10.f;
     f[ScoringKnowledgePoints] = endPoints(p).knowledge / 25.f;
-    if (active && s.effect != Effect::None) f[PendingEffect + static_cast<int>(s.effect) - 1] = 1.f;
+    if (active && s.effect != Effect::None && s.effect <= Effect::Ship)
+        f[PendingEffect + static_cast<int>(s.effect) - 1] = 1.f;
     for (int id = 1; id <= 26; ++id) f[Knowledge + id - 1] = p.knowledge[id];
 
     std::array<bool, 37> frontier{};
     std::array<int, 37> filled{};
     std::array<int, 6> missing{};
-    std::array<std::array<int, 5>, 37> herds{};
+    std::array<std::array<int, Geese + 1>, 37> herds{};
+    std::array<bool, 37> hasInn{};
     for (int i = 0; i < 37; ++i) {
         if (!p.estate[i]) {
             ++missing[static_cast<int>(cells[i].color)];
@@ -91,15 +95,16 @@ ValueFeatures valueFeatures(const State& s, int seat) {
         }
         const Tile& t = *p.estate[i];
         f[EstateSize] += 1.f / 37;
-        f[BuiltColor + static_cast<int>(t.color)] += 0.125f;
+        f[BuiltColor + static_cast<int>(cells[i].color)] += 0.125f;
         for (int next : adjacent[i]) frontier[next] = true;
         const int group = region[i].front();
         ++filled[group];
+        if (t.color == Color::Inn) hasInn[group] = true;
         if (t.color == Color::Pasture) herds[group][t.kind] += t.count + int(p.knowledge[7]);
         if (t.color == Color::Mine) f[FutureMineIncome] += (6 - s.phase) / 10.f;
     }
 
-    std::array<Sites, buildingSites + 8> sites{};
+    std::array<Sites, innSites + 1> sites{};
     std::array<bool, 6> faces{};
     for (int i = 0; i < 37; ++i) {
         if (!frontier[i] || p.estate[i]) continue;
@@ -109,13 +114,22 @@ ValueFeatures valueFeatures(const State& s, int seat) {
         faces[cells[i].die - 1] = true;
         const int group = region[i].front();
         const int size = static_cast<int>(region[i].size());
-        const int completion = size == filled[group] + 1 ? size * (size + 1) / 2 + 12 - 2 * s.phase : 0;
+        const int printed = size + (hasInn[group] && size < 8);
+        const int completion = size == filled[group] + 1 ? printed * (printed + 1) / 2 + 12 - 2 * s.phase : 0;
         f[OneTileRegionPoints] += completion / 50.f;
         if (missing[c] == 1 && s.bonusClaims[c] < 2) f[ColorBonusesInReach] += 0.5f;
         const int begin = color == Color::Building ? 1 : 0;
-        const int end = color == Color::Building ? 8 : 0;
+        const int end = color == Color::Building ? (s.expansions ? Crane : Watchtower) : 0;
         const int cost0 = die[0] ? placementWorkerCost(p, 0, i) : 1000;
         const int cost1 = die[1] ? placementWorkerCost(p, 1, i) : 1000;
+        if ((s.expansions & Inns) && !hasInn[group]) {
+            auto& option = sites[innSites];
+            option.open = true;
+            option.minCost[0] = std::min(option.minCost[0], cost0);
+            option.minCost[1] = std::min(option.minCost[1], cost1);
+            option.bestCompletion = std::max(option.bestCompletion,
+                completion + (completion && size < 8 ? size + 1 : 0));
+        }
         for (int kind = begin; kind <= end; ++kind) {
             const Tile t{color, kind};
             if (color == Color::Building && !canPlaceTile(p, t, i)) continue;
@@ -125,8 +139,10 @@ ValueFeatures valueFeatures(const State& s, int seat) {
             option.minCost[1] = std::min(option.minCost[1], cost1);
             option.bestCompletion = std::max(option.bestCompletion, completion);
             if (color == Color::Pasture) {
-                for (int species = 1; species <= 4; ++species)
-                    option.herd[species] = std::max(option.herd[species], herds[group][species]);
+                for (int species = 1; species < Geese; ++species) {
+                    option.herd[species] = std::max(option.herd[species], herds[group][species] + herds[group][Geese]);
+                    option.herd[Geese] = std::max(option.herd[Geese], herds[group][species]);
+                }
             }
         }
     }
@@ -134,9 +150,9 @@ ValueFeatures valueFeatures(const State& s, int seat) {
 
     f[ReserveSize] = p.storage.size() / 3.f;
     for (const Tile& t : p.storage) {
-        f[ReserveColor + static_cast<int>(t.color)] += 1.f / 3;
-        if (t.color == Color::Building) f[ReserveBuilding + t.kind - 1] += 1.f / 3;
-        if (t.color == Color::Knowledge) f[ReserveKnowledge + t.kind - 1] += 1.f / 3;
+        if (t.color != Color::Inn) f[ReserveColor + static_cast<int>(t.color)] += 1.f / 3;
+        if (t.color == Color::Building && t.kind <= Watchtower) f[ReserveBuilding + t.kind - 1] += 1.f / 3;
+        if (t.color == Color::Knowledge && t.kind <= 26) f[ReserveKnowledge + t.kind - 1] += 1.f / 3;
         const Sites& option = sites[siteType(t)];
         if (!option.open) continue;
         f[ReadyReserves] += 1.f / 3;
@@ -153,7 +169,10 @@ ValueFeatures valueFeatures(const State& s, int seat) {
         for (int d = 0; d < 2; ++d) {
             if (depot < 6 && die[d]) takeCost[d] = depotWorkerCost(p, d, depot);
         }
+        bool sawInn = false;
         for (const Tile& t : s.depots[depot]) {
+            if (t.color == Color::Inn && sawInn) continue;
+            sawInn = t.color == Color::Inn;
             const Sites& option = sites[siteType(t)];
             if (!option.open) continue;
             f[MarketFits] += 1.f / 16;

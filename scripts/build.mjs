@@ -36,6 +36,8 @@ export function build(test = false) {
     'cpp/search.hpp',
     'cpp/duel_tree.hpp',
     'cpp/duel_tree_weights.hpp',
+    'cpp/ability_weights.hpp',
+    'cpp/ability_features.hpp',
     'cpp/value_model.hpp',
     'cpp/value_weights.hpp',
     'scripts/build.mjs',

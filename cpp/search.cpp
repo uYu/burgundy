@@ -27,10 +27,12 @@ struct Estate : PlacementIndex {
     std::array<int, 37> regionFill{};
     std::array<int, 6> colorCount{};
     BuildingCounts buildings{};
+    int mines = 0;
     int species = 0;
 
     void add(int cell, const Tile& t) {
-        ++colorCount[static_cast<int>(t.color)];
+        ++colorCount[static_cast<int>(board.terrain[cell])];
+        mines += t.color == Color::Mine;
         PlacementIndex::add(cell, t);
         const int head = board.head[cell];
         ++regionFill[head];
@@ -96,7 +98,7 @@ int remainingDice(const PublicState& s, int id) {
 }
 
 double knowledgeValue(const Player& p, const Estate& e, int id, double horizon) {
-    if (id >= 16 && id <= 23) return 4 * e.buildings[scoringBuilding(id)] + 1.2 * horizon;
+    if (scoringBuilding(id)) return 4 * e.buildings[scoringBuilding(id)] + 1.2 * horizon;
     if (id == 24) return 4 * bitCount(e.species) + 2 * horizon;
     if (id == 25) return std::accumulate(p.sold.begin(), p.sold.end(), 0) + 2 * horizon;
     if (id == 15)
@@ -178,13 +180,18 @@ void destinations(const PublicState& s, const Player& p, const Estate& e, const 
     auto siteValue = [&](int i) {
         const int size = e.board.size[i];
         const int filled = e.regionFill[e.board.head[i]];
-        const double gain = lookupRegion(filled, size, s.phase).gain;
+        double gain = lookupRegion(filled, size, s.phase).gain;
+        if (size < 8 && (t.color == Color::Inn || (e.innRegions & cellBit(i))))
+            gain += (size + 1) * (filled + 1.0) / size;
         double animals = 0;
         if (t.color == Color::Pasture) {
+            std::array<int, Geese + 1> herd{};
             for (int n : regions(p.map)[i]) {
-                if (p.estate[n] && p.estate[n]->kind == t.kind)
-                    animals += p.estate[n]->count + (p.knowledge[7] ? 1 : 0);
+                const auto& tile = p.estate[n];
+                if (tile && tile->color == Color::Pasture) herd[tile->kind] += tile->count + p.knowledge[7];
             }
+            animals = herd[Geese] + (t.kind == Geese ? *std::max_element(herd.begin(), herd.begin() + Geese)
+                                                     : herd[t.kind]);
         }
         return 0.8 + 0.47 * (gain + benefit + animals);
     };
@@ -215,6 +222,8 @@ double bestStock(const Player& p, const Estate& e, int diceLeft, const StockSite
         if (a.cell < 0 || b.cell < 0) return false;
         if (a.cell == b.cell) return true;
         const Tile& t = p.storage[first];
+        if (t.color == Color::Inn && p.storage[second].color == Color::Inn)
+            return e.board.head[a.cell] == e.board.head[b.cell];
         return !p.knowledge[1] && t.color == Color::Building && p.storage[second].color == Color::Building &&
                t.kind == p.storage[second].kind && e.board.head[a.cell] == e.board.head[b.cell];
     };
@@ -254,12 +263,14 @@ double bestStock(const Player& p, const Estate& e, int diceLeft, const StockSite
         return std::max(score(i, j), score(j, i));
     };
     if (p.storage.size() == 2) return pair(0, 1, 0);
-    if (p.storage[0].color != p.storage[1].color) {
-        if (p.storage[0].color == p.storage[2].color) return pair(0, 2, secondChoice.value);
-        return pair(1, 2, firstChoice.value);
+    if (std::none_of(p.storage.begin(), p.storage.end(), [](const Tile& t){ return t.color == Color::Inn; })) {
+        if (p.storage[0].color != p.storage[1].color) {
+            if (p.storage[0].color == p.storage[2].color) return pair(0, 2, secondChoice.value);
+            return pair(1, 2, firstChoice.value);
+        }
+        if (p.storage[0].color != p.storage[2].color) return pair(0, 1, options[2]->top.value);
     }
-    if (p.storage[0].color != p.storage[2].color) return pair(0, 1, options[2]->top.value);
-    // Three tiles of one color can all compete. Check every legal assignment.
+    // Three tiles of one color, or a wild inn, can compete for any of the sites.
     double best = 0;
     for (const auto& a : *options[0]) {
         for (const auto& b : *options[1]) {
@@ -323,6 +334,8 @@ struct AcquisitionSites {
 double effectValue(Effect effect) {
     switch (effect) {
     case Effect::None: return 0;
+    case Effect::WhiteCastle: return 4.3;
+    case Effect::Crane: return 4.8;
     case Effect::Castle: return 5.2;
     case Effect::CityHall: return 4.6;
     case Effect::Ship:
@@ -339,7 +352,7 @@ struct EstateScore {
 
     double withStock(const PublicState& s, int id, const Estate& e, Links links) const {
         double v = beforeStock;
-        if (diceLeft > 0 || (id == s.active && (s.effect == Effect::Castle || s.effect == Effect::CityHall)))
+        if (diceLeft > 0 || (id == s.active && (s.effect == Effect::Castle || s.effect == Effect::WhiteCastle || s.effect == Effect::CityHall)))
             v += stockValue(s, s.players[id], e, diceLeft, horizon, links);
         return v + builtBonus;
     }
@@ -367,9 +380,11 @@ EstateScore scoreWithoutStock(const PublicState& s, int id, const Estate& e) {
     double v = p.score + endPoints(p, e.buildings, bitCount(e.species)).total() + diceLeft * dieValue;
     v += std::min(p.workers, 3) * (0.9 * std::min(1.0, diceLeft / 3.0));
     v += std::min(p.silver, 4) * (0.55 * std::min(1.0, diceLeft / 3.0));
-    v += e.colorCount[static_cast<int>(Color::Mine)] * (6 - s.phase) * (p.knowledge[2] ? 2.1 : 1.35);
+    v += e.mines * (6 - s.phase) * (p.knowledge[2] ? 2.1 : 1.35);
     for (int k = 1; k <= 14; ++k)
         if (p.knowledge[k]) v += knowledgeValue(p, e, k, horizon);
+    if (p.knowledge[27]) v += 2 * horizon;
+    if (p.knowledge[28]) v += 2.5 * horizon;
     // Merge in cell order. A region's head can itself be open, in which
     // case the region comes first. Keep each addition for stable ties.
     CellMask open = e.open;
@@ -455,8 +470,8 @@ template<class Emit>
 void scoreActions(const PublicState& s, const std::vector<Action>& actions, PublicState& next,
                   const Estate& estate, Emit emit, Links links = Links::None, bool uniqueDice = false) {
     const Player& actor = s.players[s.active];
-    if (s.round == 5 && s.turnIndex + 1 == static_cast<int>(s.players.size()) &&
-        (actor.used[0] || actor.used[1])) {
+    if (s.effect == Effect::Crane || (s.round == 5 && s.turnIndex + 1 == static_cast<int>(s.players.size()) &&
+        (actor.used[0] || actor.used[1]))) {
         // Include phase income and settlement, but stop before revealing
         // the next market and dice. This score reads neither of them.
         for (int i = 0; i < static_cast<int>(actions.size()); ++i) {
@@ -616,12 +631,13 @@ struct FinalRound {
         // Try scoring moves first. Keep blocking moves even when they do not
         // score directly: taking the opponent's only tile can decide the game.
         for (Kind kind : {Kind::Place, Kind::Collect, Kind::Sell, Kind::End, Kind::Workers,
-                          Kind::Skip, Kind::Take, Kind::Buy}) {
+                          Kind::Skip, Kind::Take, Kind::Buy, Kind::Copy, Kind::Hire}) {
             for (int i = 0; i < static_cast<int>(moves.size()); ++i) {
                 const Action& a = moves[i];
                 if (a.kind != kind || (doubles && a.die == 1)) continue;
                 // No opponent remains to block. Ending beats buying a useless
                 // tile, and recruiting beats using the last die to take one.
+                if (kind == Kind::Hire && (p.workers >= 3 || (p.used[0] && p.used[1] && s.effect == Effect::None))) continue;
                 if (kind == Kind::Buy && p.used[0] && p.used[1] && s.turnIndex == 1) continue;
                 if (kind == Kind::Take && s.turnIndex == 1 && (p.used[0] || p.used[1]) && a.die >= 0) continue;
                 next = s;
@@ -661,6 +677,14 @@ bool sameTurnPosition(const PublicState& a, const PublicState& b) {
         if (!std::equal(a.depots[d].begin(), a.depots[d].end(), b.depots[d].begin(), b.depots[d].end(), sameTile))
             return false;
     return true;
+}
+
+// A wildcard can fill one missing site of any color. Supply bounds
+// are evaluated independently for each unfinished region.
+void countSupply(std::array<int, 6>& counts, const Tile& tile) {
+    if (tile.color == Color::Inn) {
+        for (auto& n : counts) ++n;
+    } else ++counts[static_cast<int>(tile.color)];
 }
 
 double routeValue(const PublicState& s, const Player& p, const Estate& e, std::array<int, 6> supplyLeft);
@@ -949,8 +973,9 @@ DuelOutlook outlook(const State& s, int id, const Estate& e) {
     // payoff of one more matching building, new species or sale.
     auto synergy = [&](const Tile& t) {
         if (t.color == Color::Building) {
+            if (p.knowledge[29] && (t.kind == WhiteCastle || t.kind == Crane)) return 4;
             for (int k = 16; k <= 23; ++k)
-                if (p.knowledge[k] && scoringBuilding(k) == t.kind) return 4;
+                if (p.knowledge[k] && (scoringBuilding(k) == t.kind || t.kind == Crane)) return 4;
         }
         if (t.color == Color::Pasture && p.knowledge[24] && !(e.species & (1 << t.kind))) return 4;
         return 0;
@@ -966,12 +991,13 @@ DuelOutlook outlook(const State& s, int id, const Estate& e) {
     auto opportunity = [&](const Tile& t, int depot) {
         Destinations sites;
         destinations(s, p, e, t, horizon, sites);
-        const int c = static_cast<int>(t.color);
-        const double extra = 0.47 * (synergy(t) + (missing[c] == 1 ? prize(c) : 0));
+        const int benefit = synergy(t);
         const bool buy = p.silver >= 2 && (depot == 6 || p.knowledge[6]);
         double best = 0, base = 0;
         for (auto site : sites) {
             if (site.cell < 0) continue;
+            const int c = static_cast<int>(e.board.terrain[site.cell]);
+            const double extra = 0.47 * (benefit + (missing[c] == 1 ? prize(c) : 0));
             base = std::max(base, site.value);
             for (int die : {0, 1}) {
                 const int cost = placementWorkerCost(p, die, site.cell);
@@ -1032,7 +1058,7 @@ int routeCost(const BoardIndex::Region& group, const Estate& e, int missing) {
 // once, even if there are several ways to enter it. No map-specific priorities.
 double routeValue(const PublicState& s, const Player& p, const Estate& e, std::array<int, 6> supplyLeft) {
     if (!e.occupied) return 0;
-    for (const auto& t : p.storage) ++supplyLeft[static_cast<int>(t.color)];
+    for (const auto& t : p.storage) countSupply(supplyLeft, t);
     const int rounds = 5 * (5 - s.phase) + 6 - s.round;
     double result = 0;
     for (const auto& group : e.board.groups) {
@@ -1057,10 +1083,10 @@ std::array<int, 6> remainingSupply(const State& world, const PublicState& positi
     // An upper bound from the public inventory, independent of bag order.
     std::array<int, 6> available{};
     for (const auto& depot : position.depots)
-        for (const auto& t : depot) ++available[static_cast<int>(t.color)];
+        for (const auto& t : depot) countSupply(available, t);
     if (position.phase < 5)
         for (const auto& bag : world.bags)
-            for (const auto& t : bag) ++available[static_cast<int>(t.color)];
+            for (const auto& t : bag) countSupply(available, t);
     return available;
 }
 
@@ -1074,7 +1100,7 @@ DuelEstates inspectDuel(const State& s) {
 // endPoints and outlook, using the same public supply bound as routeValue.
 double knowledgeOutlook(const PublicState& s, const Player& p, const Estate& e, std::array<int, 6> supplyLeft) {
     const int rounds = 5 * (5 - s.phase) + 6 - s.round;
-    for (const Tile& t : p.storage) ++supplyLeft[static_cast<int>(t.color)];
+    for (const Tile& t : p.storage) countSupply(supplyLeft, t);
     auto capacity = [&](Color color) {
         const int c = static_cast<int>(color);
         return std::min(supplyLeft[c], e.board.colorSize[c] - e.colorCount[c]);
@@ -1108,7 +1134,7 @@ double knowledgeOutlook(const PublicState& s, const Player& p, const Estate& e, 
             for (const auto& t : p.storage)
                 if (t.color == Color::Pasture) species |= 1 << t.kind;
             const int count = bitCount(e.species);
-            const int limit = std::min(4 - count, capacity(Color::Pasture));
+            const int limit = std::min(4 + int(bool(s.expansions & NewTiles)) - count, capacity(Color::Pasture));
             return 4 * std::min<double>(limit, (bitCount(species) - count) * 0.5 + rounds * 0.11);
         }
         // A matching building in reserve is more promising than a future
@@ -1122,12 +1148,13 @@ double knowledgeOutlook(const PublicState& s, const Player& p, const Estate& e, 
     for (int k = 15; k <= 25; ++k)
         if (p.knowledge[k]) value += growth(k);
 
+    if (p.knowledge[29]) value += growth(29);
     // Only the best reserve gets credit. Several tiles may need the same
     // yellow site, and a disconnected site needs another placement first.
     if (capacity(Color::Knowledge)) {
         double best = 0;
         for (const auto& t : p.storage)
-            if (t.color == Color::Knowledge && t.kind >= 15 && t.kind <= 25)
+            if (t.color == Color::Knowledge && ((t.kind >= 15 && t.kind <= 25) || t.kind == 29))
                 best = std::max(best, growth(t.kind));
         const bool open = e.open & e.board.colors[static_cast<int>(Color::Knowledge)];
         value += (open ? 0.5 : std::min(0.35, (rounds - 1) * 0.1)) * best;
@@ -1152,7 +1179,7 @@ double futureValue(const State& s, int id, const Estate& e, std::array<int, 6> a
     // regions compete for this budget. Price each at its earliest completion
     // phase, net of existing partial credit. Routes may share connectors in
     // actual play, and the public supply bound is only checked per region.
-    for (const auto& t : p.storage) ++available[static_cast<int>(t.color)];
+    for (const auto& t : p.storage) countSupply(available, t);
     std::array<double, 26> best{};
     for (const auto& group : e.board.groups) {
         const int size = e.board.size[group.head];

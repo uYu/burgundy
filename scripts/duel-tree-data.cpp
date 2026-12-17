@@ -3,6 +3,12 @@
 #include "game.hpp"
 #include "search.hpp"
 #include "value_model.hpp"
+#ifdef BURGUNDY_ABILITY_DATA
+#include "ability_features.hpp"
+#endif
+#ifdef BURGUNDY_VERIFY_TREE
+#include "duel_tree.hpp"
+#endif
 
 #include <iomanip>
 #include <iostream>
@@ -20,6 +26,15 @@ int main(int argc, char** argv) {
     std::ios::sync_with_stdio(false);
     int game = 0;
     try {
+#ifdef BURGUNDY_ABILITY_DATA
+        if (argc == 2 && std::string(argv[1]) == "--names") {
+            for (const std::string prefix : {"active_", "hand_", "offer_"}) {
+                const int n = prefix == "active_" ? abilities::OngoingCount : abilities::Count;
+                for (int i = 0; i < n; ++i) std::cout << prefix << abilities::names[i] << '\n';
+            }
+            return 0;
+        }
+#endif
         // A single requested round can be scored on an unfinished replay.
         const int requested = argc == 2 ? std::stoi(argv[1]) : 0;
         if (argc > 2 || (argc == 2 && (requested < 1 || requested > 25)))
@@ -46,11 +61,20 @@ int main(int argc, char** argv) {
                     round = current;
                 }
                 if (start && (!requested || round == requested)) {
+#ifdef BURGUNDY_VERIFY_TREE
+                    const double planning = planningMargin(s);
+                    rows << std::setprecision(17) << planning + duelTreeCorrection(s, planning) << '\n';
+#else
                     const auto left = valueFeatures(s, 0), right = valueFeatures(s, 1);
                     rows << round << ' ' << planningMargin(s)
                          << ' ' << securedPoints(s, 0) - securedPoints(s, 1);
                     for (size_t j = 0; j < left.size(); ++j) rows << ' ' << left[j] - right[j];
+#ifdef BURGUNDY_ABILITY_DATA
+                    const auto a0 = abilities::extract(s, 0), a1 = abilities::extract(s, 1);
+                    for (size_t j = 0; j < a0.size(); ++j) rows << ' ' << a0[j] - a1[j];
+#endif
                     rows << '\n';
+#endif
                     if (requested) {
                         std::cout << rows.str();
                         return 0;

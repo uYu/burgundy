@@ -106,6 +106,7 @@ struct PlacementIndex {
 // Candidate moves and turn plans can copy this without cloning a random world.
 struct PublicState {
     int expansions = 0;
+    bool abilityModel = false;
     std::vector<Player> players;
     int active = 0, phase = 1, round = 1, whiteDie = 1;
     bool finished = false, bought = false;

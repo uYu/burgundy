@@ -5,6 +5,7 @@
 #include "../scripts/graph-effects.hpp"
 #include "../scripts/graph-branches.hpp"
 #include "../scripts/graph-mobility.hpp"
+#include "../cpp/ability_features.hpp"
 
 #include <algorithm>
 #include <array>
@@ -464,6 +465,39 @@ void reserveLookahead() {
     check(reserve(DuelSearch::V0_6), "Missed a connector already in reserve");
     s.phase = s.round = 5;
     check(!reserve(DuelSearch::V0_6), "Counted two future placements with one die left");
+}
+
+void abilityFeatures() {
+    namespace a = burgundy::abilities;
+    State s = newGame(2, 73);
+    s.depots = {};
+    auto& p = s.players[0];
+    auto scoring = [&](int k) {
+        p.knowledge = {};
+        p.knowledge[k] = true;
+        const Tile match{Color::Building, scoringBuilding(k)};
+        p.storage = {match};
+        s.depots[0] = {match};
+        return a::extract(s, 0);
+    };
+    const auto warehouse = scoring(16), tower = scoring(17);
+    check(warehouse[a::ReservePoints] == 4 && warehouse[a::MarketPoints] == 4 &&
+          std::equal(warehouse.begin(), warehouse.begin() + a::OngoingCount, tower.begin()),
+          "Matching knowledge must share scoring channels across buildings");
+    s.depots = {};
+    p.knowledge = {};
+    p.storage = {{Color::Building, Bank}, {Color::Building, CityHall}};
+    s.depots[6] = {{Color::Building, Bank}};
+    auto features = a::extract(s, 0);
+    check(features[a::OngoingCount + a::ImmediateSilver] == 2 &&
+          features[a::OngoingCount + a::PurchaseUnlocked] == 1 &&
+          features[a::OngoingCount + a::Count + a::PurchaseUnlocked] == 0 &&
+          features[a::OngoingCount + a::PlaceOptions] == 1,
+          "Bank must not finance its own purchase or city hall place itself");
+    check(features == a::extract(publicSearchWorld(s, 111), 0),
+          "Ability features depend on the hidden draw order");
+    std::reverse(p.storage.begin(), p.storage.end());
+    check(features == a::extract(s, 0), "Ability features depend on reserve slot order");
 }
 
 void duelTreeValue() {
@@ -1078,7 +1112,7 @@ void expansionRules() {
         check(int(bags[4].size()) == 40 + 6*white && int(bags[5].size()) == 20 + 2*extra + white &&
               int(bags[6].size()) == 40 + 2*extra + 2*white, "Wrong expansion bag sizes");
         State s = newGame(2, 714, {}, {}, flags);
-        check(s.depots[6].size() == 4 + unsigned(bool(flags & Inns)),
+        check(s.abilityModel == bool(flags) && s.depots[6].size() == 4 + unsigned(bool(flags & Inns)),
               "Incorrect opening module selection");
         for (int phase = 2; phase <= 5; ++phase) {
             s.phase = phase;
@@ -1117,6 +1151,7 @@ void expansionRules() {
     auto& c = crane.players[crane.active];
     place(crane, {Color::Building, Crane}, 11);
     check(crane.effect == Effect::Crane && legalActions(crane).size() == 9, "Crane must offer eight effects and skip");
+    checkCandidateOrder(crane, legalActions(crane));
     apply(crane, requireAction(crane, [](Action a){return a.kind == Kind::Copy && a.tile == Bank;}));
     c.knowledge[16] = c.knowledge[17] = true;
     check(c.silver == 3 && endPoints(c).knowledge == 4, "Crane copy and one final scoring choice");
@@ -1170,8 +1205,12 @@ void expansionRules() {
     host.storage = {{Color::Ship}};
     auto gain = applyActionEffects(inn, Action{Kind::Place, 1, -1, 0, 16});
     check(gain.region == 20 && host.ships == 1, "Three spaces with an inn should score as four");
+    auto mixed = newGame(2, 4, {10,18}, {-2,-2}, AllExpansions);
     check(boardLabel(10) == "10a" && boardLabel(17) == "10h" && boardLabel(18) == "14" &&
           board(18)[0].die == 2 && board(18)[18].die == 3, "Incorrect expansion identifiers or dice");
+    mixed.players[0].storage = {{Color::Building, Crane}, {Color::Knowledge, 29}, {Color::Inn}};
+    check(std::isfinite(duelTreeCorrection(mixed, planningMargin(mixed))), "Invalid expansion model prediction");
+    check(newGame(2, 4, {10, 1}).abilityModel && !newGame(2, 4).abilityModel, "Board-driven model selection");
 }
 
 struct Timing {
@@ -1180,8 +1219,8 @@ struct Timing {
 };
 
 void fullMatch(int count, int seed, bool useAI, std::array<Timing, 3>& timings,
-               const std::vector<int>& maps = {}) {
-    State s = newGame(count, seed, maps);
+               const std::vector<int>& maps = {}, int expansions = 0) {
+    State s = newGame(count, seed, maps, {}, expansions);
     std::mt19937 rng(seed + 13);
     std::array<int, 4> naturalActions{};
     int decisions = 0;
@@ -1192,7 +1231,7 @@ void fullMatch(int count, int seed, bool useAI, std::array<Timing, 3>& timings,
         const auto moves = legalActions(s);
         check(!moves.empty(), "A nonterminal position has no moves");
         checkCandidateOrder(s, moves);
-        const int level = s.active % 3;
+        const int level = expansions && count == 2 ? 2 : s.active % 3;
         int choice = 0;
         if (useAI) {
             const auto start = std::chrono::steady_clock::now();
@@ -1217,7 +1256,8 @@ void fullMatch(int count, int seed, bool useAI, std::array<Timing, 3>& timings,
             goodsTotal = std::accumulate(p.goods.begin(), p.goods.end(), goodsTotal);
             goodsTotal = std::accumulate(p.sold.begin(), p.sold.end(), goodsTotal);
             for (int i = 0; i < 37; ++i) if (p.estate[i])
-                check(p.estate[i]->color == board(p.map)[i].color, "Tile on incorrect terrain");
+                check(p.estate[i]->color == board(p.map)[i].color ||
+                    ((expansions & Inns) && p.estate[i]->color == Color::Inn), "Tile on incorrect terrain");
         }
         check(goodsTotal == 42, "Goods lost between hidden stock, depots, players and sales");
     }
@@ -1272,6 +1312,7 @@ int main() {
         valueModelSeatSymmetry();
         searchContestedShipping();
         reserveLookahead();
+        abilityFeatures();
         duelTreeValue();
         duelSearchVersions();
         completeTurnSearch();
@@ -1293,7 +1334,10 @@ int main() {
         }
         fullMatch(4, 201, true, timings, {2, 3, 4, 5});
         fullMatch(4, 202, true, timings, {6, 7, 8, 9});
-        std::cout << "Passed rule and information-boundary checks and 21 complete games.\n";
+        fullMatch(2, 361, true, timings, {10,18}, AllExpansions);
+        fullMatch(3, 362, true, timings, {11,12,13}, AllExpansions);
+        fullMatch(4, 363, true, timings, {14,15,16,17}, AllExpansions);
+        std::cout << "Passed rule and information-boundary checks and 24 complete games.\n";
         for (int level = 0; level < 3; ++level) {
             const auto& t = timings[level];
             std::cout << "AI " << level << (level == 2 ? " (96 simulations)" : "") << ": " << t.count << " decisions, "

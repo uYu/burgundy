@@ -86,7 +86,7 @@ def read_games(paths):
     return unique
 
 
-def replay(binary, games):
+def replay(binary, games, columns=len(FEATURES)):
     # Feed the engine only initial conditions and moves, never outcome fields.
     data = ''.join(' '.join(map(str, k)) + '\n' for k in games)
     result = subprocess.run([binary], input=data, text=True, check=True, stdout=subprocess.PIPE)
@@ -94,7 +94,7 @@ def replay(binary, games):
     scores = values[:, :2]
     if not np.isfinite(values).all() or not np.array_equal(scores, list(games.values())):
         raise ValueError('Non-finite value or replayed score mismatch')
-    rows = values[:, 2:].reshape(len(games), ROUNDS, len(FEATURES))
+    rows = values[:, 2:].reshape(len(games), ROUNDS, columns)
     if not np.all(rows[:, :, 0] == np.arange(1, ROUNDS + 1)):
         raise ValueError('Missing or duplicate round')
     seeds = np.repeat([k[0] for k in games], ROUNDS)

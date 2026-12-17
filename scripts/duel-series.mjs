@@ -1,7 +1,8 @@
 import { availableParallelism } from 'node:os'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { access, constants, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { build } from './build.mjs'
 import { castleOpening, duelPresets, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from './duel-utils.mjs'
 
@@ -10,6 +11,10 @@ const { values } = parseArgs({ options: {
   match: { type: 'string', default: 'v0.4-budgets' },
   games: { type: 'string', default: '50' },
   'first-seed': { type: 'string', default: '140001' },
+  'left-engine': { type: 'string' },
+  'right-engine': { type: 'string' },
+  'left-label': { type: 'string' },
+  'right-label': { type: 'string' },
   jobs: { type: 'string', default: String(availableParallelism()) },
   simulations: { type: 'string' },
   'budget-ms': { type: 'string' },
@@ -40,12 +45,22 @@ if (equalMs !== undefined && (!presets || knowledgeBudgets || simulations !== un
 if ((deepMatch || knowledgeBudgets) && simulations !== undefined) throw Error('逐动作加深对赛按时间分组，不能同时指定固定次数。')
 if (simulations !== undefined && (!compareVersions || !Number.isInteger(simulations) || simulations < 1 || simulations > 2147483647))
   throw Error('固定模拟次数只适用于版本对赛，须为正整数。')
-const binary = build()
+const paths = [values['left-engine'], values['right-engine']]
+const names = [values['left-label']?.trim(), values['right-label']?.trim()]
+const external = [...paths, ...names].some(v => v !== undefined)
+if (external && (![...paths, ...names].every(Boolean) || names[0] === names[1]))
+  throw Error('双引擎对赛须指定 --left-engine、--right-engine 和不同的 --left-label、--right-label。')
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const binaries = external ? await Promise.all(paths.map(async path => {
+  await access(path, constants.X_OK)
+  return readFile(path)
+})) : null
+const binary = external ? resolve(paths[0]) : build()
 const versions = presets ? presets.map(p => p.version) : [values.match.split('-')[0], 'v0.4']
 const budgets = equalMs ? [equalMs, equalMs] :
   [deepMatch ? Number(deepMatch[2]) * 1000 : compareVersions && !knowledgeBudgets ? 1000 : 2000, 1000]
 const depthLabel = deepMatch?.[1] === 'deeper' ? '逐动作加深（复用骰局）' : '逐动作加深'
-const labels = presets ? presets.map(p => p.label) :
+const labels = external ? names : presets ? presets.map(p => p.label) :
   expertBudgets ? ['高手选址', '高手选址'] : compareCastles ? ['高手选址', '随机选址'] :
   compareTurns ? ['整回合', '逐动作'] : deepMatch ? [depthLabel, 'v0.4 基线'] : versions
 const players = labels.map((label, i) => `${label} · ${simulations ? simulations + ' 次' : budgets[i] / 1000 + ' 秒'}`)
@@ -66,6 +81,9 @@ const engines = versions.map((version, i) => ({
 }))
 const settings = {
   version: versions[0], ...(compareVersions && { opponentVersion: versions[1] }),
+  leftSha256: external ? sha256(binaries[0]) : undefined,
+  rightSha256: external ? sha256(binaries[1]) : undefined,
+  leftLabel: names[0], rightLabel: names[1],
   tuning: presets && pair.some(name => name.endsWith('-focused'))
     ? presets.map(p => p.flags.join(' ')).join(' / ') : undefined,
   searchUnit: bothDeeper ? 'deeper-action' : compareTurns ? 'turn' : deepMatch ? `${deepMatch[1]}-action` : undefined,
@@ -93,15 +111,29 @@ async function persist(name, data) {
 }
 const previous = await load('match.json')
 if (previous && Object.keys(settings).some(k => previous[k] !== settings[k]))
-  throw Error('目录中已有其他赛制的比赛。')
-const { boards } = await engineSnapshot(binary, firstSeed, [], {}, engines[0], false)
+  throw Error('目录中已有其他赛制、引擎或标签的比赛。')
+// A long series must keep its two builds even when model training or the
+// default web build writes a new executable to one of the input paths.
+async function freeze(side, bytes) {
+  const file = join(dir, side + '-engine')
+  try {
+    await writeFile(file, bytes, { flag: 'wx', mode: 0o755 })
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err
+    if (sha256(await readFile(file)) !== settings[side + 'Sha256'])
+      throw Error(`比赛目录中的 ${side}-engine 与指定引擎不匹配。`)
+  }
+  return file
+}
+const programs = external ? [await freeze('left', binaries[0]), await freeze('right', binaries[1])] : [binary, binary]
+const { boards } = await engineSnapshot(programs[0], firstSeed, [], {}, engines[0], false)
 const wins = [0, 0]
 let nextGame = 1, failure
 async function play(game) {
   const seed = firstSeed + Math.floor((game - 1) / 2)
   const seats = seatsFor(game)
   const shared = openingFor(seed, boards, firstSeed)
-  const opening = bothDeeper ? await castleOpening(binary, seed, shared, bothExperts ? 'both' : seats[0]) : shared
+  const opening = bothDeeper ? await castleOpening(programs[0], seed, shared, bothExperts ? 'both' : seats[0]) : shared
   const file = `game-${String(game).padStart(3, '0')}.json`
   const saved = await load(file)
   if (saved && (!previous || saved.game !== game || saved.seed !== seed ||
@@ -113,8 +145,15 @@ async function play(game) {
   const times = saved?.times ?? []
   const searches = recordSearch ? saved?.searches ?? [] : undefined
   if (searches && searches.length !== history.length) throw Error(`第 ${game} 局的搜索统计与棋谱不匹配。`)
-  let state = await engineSnapshot(binary, seed, history, opening, engines[0], false)
+  let state = await engineSnapshot(programs[0], seed, history, opening, engines[0], false)
+  let side = 0
   while (true) {
+    if (external && state.finished) {
+      const replay = await engineSnapshot(programs[1 - side], seed, history, opening, engines[1 - side], false)
+      if (!replay.finished || !isDeepStrictEqual(replay.ranking, state.ranking) ||
+          !isDeepStrictEqual(replay.players, state.players) || !isDeepStrictEqual(replay.log, state.log))
+        throw Error(`第 ${game} 局两引擎复盘结果不一致。`)
+    }
     const position = scoreboardPosition(state, game, seed, seats, players)
     const winner = state.finished ? seats.indexOf(state.ranking[0]) : undefined
     await persist(file, { ...position, ...opening, winner, history, times, searches })
@@ -125,16 +164,17 @@ async function play(game) {
     }
     if (failure) return
     const start = performance.now()
-    state = await engineSnapshot(binary, seed, history, opening, engines[position.active], true,
-      simulations ? 35000 : Math.max(20000, budgets[position.active] + 5000))
+    side = position.active
+    state = await engineSnapshot(programs[side], seed, history, opening, engines[side], true,
+      simulations ? 35000 : Math.max(20000, budgets[side] + 5000))
     if (state.choice < 0 || state.log.length !== history.length + 1) throw Error(`第 ${game} 局未返回合法行动。`)
     if (searches) {
-      const { simulations, turnPlan, treeActions, branchingDecisions, turnDepthCounts, opponentTurnPaths,
+      const { elapsedUs, simulations, turnPlan, treeActions, branchingDecisions, turnDepthCounts, opponentTurnPaths,
         nextRoundPaths, nextRoundTurnDepthCounts, thirdRoundPaths, rootMoves, rootVisited,
         firstReplays, nextRoundCompared } = state.searchStats
       if (simulations && (compareTurns && position.active === 0 ? turnPlan[0] !== state.choice : turnPlan.length > 0))
         throw Error(`第 ${game} 局搜索单位与座位不匹配。`)
-      searches.push({ side: position.active, simulations, treeActions, branchingDecisions, turnDepthCounts,
+      searches.push({ side: position.active, elapsedUs, simulations, treeActions, branchingDecisions, turnDepthCounts,
         opponentTurnPaths, nextRoundPaths, nextRoundTurnDepthCounts, thirdRoundPaths,
         rootMoves, rootVisited, firstReplays, nextRoundCompared })
     }

@@ -1,5 +1,11 @@
 #pragma once
+#ifdef BURGUNDY_ABILITY_MODEL
+#include "ability-weights.hpp"
+#else
 #include "duel_tree_weights.hpp"
+#include "ability_weights.hpp"
+#endif
+#include "ability_features.hpp"
 #include "game.hpp"
 #include "value_model.hpp"
 
@@ -10,16 +16,30 @@ namespace burgundy {
 
 // CatBoost was trained on round starts. Feature 0 is shared by both seats,
 // all other inputs are signed score or public feature differences.
-inline double duelTreeCorrection(const State& s, double planning) {
-    using namespace duel_weights;
-    static_assert(inputSize == 3 + std::tuple_size<ValueFeatures>::value);
+template<int inputSize, const auto& splits, const auto& paths, const auto& leaves>
+inline double predictDuelTree(const State& s, double planning) {
     static_assert(std::size(paths) == std::size(leaves));
     const auto left = valueFeatures(s, 0), right = valueFeatures(s, 1);
     std::array<float, inputSize> x;
     x[0] = (s.phase - 1) * 5 + s.round;
     x[1] = static_cast<float>(planning);
     x[2] = static_cast<float>(securedPoints(s, 0) - securedPoints(s, 1));
-    for (std::size_t i = 0; i < left.size(); ++i) x[i + 3] = left[i] - right[i];
+    constexpr int base = 3 + std::tuple_size<ValueFeatures>::value;
+    static_assert(base == 120);
+    if constexpr (inputSize != base) {
+        // B skips identity columns [53, 79) and [86, 120). C keeps F120 intact.
+        constexpr int prefix = inputSize - static_cast<int>(std::tuple_size<abilities::Features>::value);
+        static_assert(prefix == 60 || prefix == base);
+        for (int j = 3; j < prefix; ++j) {
+            const int i = j - 3 + (prefix == 60 && j >= 53 ? 26 : 0);
+            x[j] = left[i] - right[i];
+        }
+        const auto a = abilities::extract(s, 0), b = abilities::extract(s, 1);
+        for (std::size_t i = 0; i < a.size(); ++i) x[prefix + i] = a[i] - b[i];
+    } else {
+        static_assert(inputSize == base);
+        for (std::size_t i = 0; i < left.size(); ++i) x[i + 3] = left[i] - right[i];
+    }
 
     // Compare each distinct split once. The low nibble selects the original
     // leaf, the high nibble its seat-reversed counterpart in the same tree.
@@ -38,6 +58,17 @@ inline double duelTreeCorrection(const State& s, double planning) {
         reverse += leaves[i][code >> 4];
     }
     return (forward - reverse) * 0.5;
+}
+
+inline double duelTreeCorrection(const State& s, double planning) {
+#ifndef BURGUNDY_ABILITY_MODEL
+    if (s.abilityModel) {
+        using namespace ability_weights;
+        return predictDuelTree<inputSize, splits, paths, leaves>(s, planning);
+    }
+#endif
+    using namespace duel_weights;
+    return predictDuelTree<inputSize, splits, paths, leaves>(s, planning);
 }
 
 } // namespace burgundy
