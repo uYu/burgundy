@@ -136,27 +136,34 @@ void legalActions(const PublicState& state, std::vector<Action>& out, const Plac
 // Public placement and die-adjustment rules shared with the value estimator.
 bool canPlaceTile(const Player& player, const Tile& tile, int cell);
 int placementWorkerCost(const Player& player, int die, int cell);
+int placementRollCost(const Player& player, int roll, int cell);
 int saleWorkerCost(const Player& player, int die, int good);
 int depotWorkerCost(const Player& player, int die, int depot);
+struct PlacementPoints {
+    int region = 0, colorBonus = 0, phaseBonus = 0;
+};
+struct ActionReport {
+    PlacementPoints points{};
+    int score = 0, silver = 0, workers = 0, ships = 0;
+};
 // Only apply a value from legalActions(state). Network/UI callers resolve an index first.
-void apply(State& state, const Action& action);
+void apply(State& state, const Action& action, ActionReport* report = nullptr);
 // Includes income, initiative and settlement. If true, a new round is
 // pending. Call revealRound exactly once before continuing play, or discard
 // the preview after evaluating it without the new market, goods and dice.
-bool applyBeforeReveal(PublicState& state, const Action& action);
+bool applyBeforeReveal(PublicState& state, const Action& action, ActionReport* report = nullptr);
 void revealRound(State& state);
-struct PlacementPoints {
-    int region = 0, colorBonus = 0;
-};
 // Apply a Take or Buy without removing the supplied tile from its depot.
 void receiveTile(PublicState& s, const Action& a, const Tile& tile);
 // Apply only the deterministic action effects, before any turn or chance transition.
 // End is a no-op here. Used on public copies for policy feature extraction.
 PlacementPoints applyActionEffects(PublicState& state, const Action& action);
 std::string actionLabel(const State& state, const Action& action);
-FinalPoints endPoints(const Player& player);
+using KnowledgeScores = std::array<int, std::tuple_size_v<decltype(Player::knowledge)>>;
+FinalPoints endPoints(const Player& player, KnowledgeScores* scores = nullptr);
 // For evaluators that have already counted the tiles on the estate.
-FinalPoints endPoints(const Player& player, const BuildingCounts& buildings, int animalTypes);
+FinalPoints endPoints(const Player& player, const BuildingCounts& buildings, int animalTypes,
+                      KnowledgeScores* scores = nullptr);
 std::vector<int> ranking(const PublicState& state);
 std::vector<int> trackOrder(const PublicState& state);
 const std::array<std::vector<int>,37>& neighbors();

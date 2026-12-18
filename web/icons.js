@@ -1,4 +1,6 @@
 const paths = {
+  bulb: '<path d="M9 18h6m-5 3h4m-5-6c0-3-3-3-3-7a6 6 0 0 1 12 0c0 4-3 4-3 7Z"/>',
+  undo: '<path d="M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2"/>',
   castle:
     '<path d="M3 21h18M5 21V9H3V3h3v3h3V3h3v3h3V3h3v3h3V3h1v6h-3v12M9 21v-5a3 3 0 0 1 6 0v5M6 10h12"/>',
   crown: '<path d="m2 6 5 4 5-7 5 7 5-4-3 12H5L2 6Zm4 15h12"/>',

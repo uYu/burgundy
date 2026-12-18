@@ -1,0 +1,278 @@
+.table-scroll:has(> .side-table) {
+  padding-block: 8px;
+  container-type: size;
+}
+.side-table {
+  --rail: clamp(165px, 15cqw, 218px);
+  --map-space: calc(56cqw - var(--rail) - 30px);
+  grid-template-rows: auto minmax(min-content, 1fr) auto auto;
+  grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);
+  min-height: 530px;
+}
+.table-grid.side-table > .market {
+  grid-row: 1 / span 4;
+  grid-template-rows: auto 1fr auto;
+}
+.table-grid.side-table > .estate {
+  overflow: clip;
+  grid-row: 1 / span 4;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+}
+.side-table .estate > .panel-head {
+  grid-area: 1 / 1 / 2 / -1;
+  border-bottom: 1px solid var(--line);
+}
+.side-table .estate > .sold-tray {
+  grid-area: 4 / 1 / 5 / -1;
+  align-content: center;
+}
+.side-table .estate-board {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+.side-table .estate-stock {
+  grid-column: 2;
+  grid-row: 3;
+}
+.side-table .estate .hexmap { max-width: 100%; }
+.side-table .estate .map { padding: 5px; }
+.side-table .estate .map-number { font-size: 11px; letter-spacing: 0; }
+.side-table .estate .compass { bottom: 4px; right: 5px; }
+.side-table .estate-side {
+  grid-row: 2 / span 2;
+  grid-column: 1;
+  /* Keep the dice in view when scrolling down to larger multiplayer markets. */
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: min(100%, 100cqh);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--ivory);
+  border-right: 1px solid var(--line);
+  container-type: size;
+}
+.side-table .estate-history {
+  display: block;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.side-table .estate-no-moves {
+  border-top: 1px solid var(--line);
+  padding: 14px 4px;
+  text-align: center;
+}
+.side-table .estate-log-link {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px;
+  border-right: 0;
+  border-bottom: 1px solid var(--line);
+}
+.side-table .estate-move {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  font-size: 13px;
+}
+.side-table .estate-side .estate-move :is(.tile, .sold-face) { display: none; }
+.side-table .estate-side .estate-move > span:last-of-type:not(.tile) { flex: 1; order: 0; }
+.side-table .estate-side .estate-move .die { width: 18px; height: 18px; }
+.side-table .estate-side .estate-move .die i { width: 2.4px; height: 2.4px; }
+.side-table .estate-side > :last-child { margin-top: auto; }
+.side-table .estate-side:has(.table-choice) .estate-history > div,
+.side-table .estate-side:has(.table-choice) .estate-no-moves { display: none; }
+.side-table .estate-side .estate-history { flex: none; }
+@container (max-height: 555px) {
+  .side-table .estate-side .estate-history > div,
+  .side-table .estate-side .estate-no-moves { display: none; }
+  .side-table #action-step .move-reason { display: none; }
+  .side-table #action-step .move { padding-block: 3px; }
+}
+
+#app .side-table #action-panel {
+  min-height: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+.side-table #action-panel .turn-dice {
+  width: 100%;
+  display: block;
+  padding: 0 6px 5px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  background: color-mix(in srgb, var(--seat-color) 6%, #fffcf5);
+}
+.side-table #action-panel .turn-dice .panel-head {
+  justify-content: center;
+  min-height: 0;
+  border: none;
+  padding: 5px 0 3px;
+}
+.side-table #action-panel .turn-dice h2 {
+  font: 700 15px/1.4 var(--sans);
+  letter-spacing: 0;
+  color: var(--seat-color);
+}
+.side-table .turn-dice .panel-head .icon { display: none; }
+.side-table #action-panel .dice-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  padding: 2px 1px 0;
+}
+.side-table #action-panel .die-btn {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 5px 0 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.side-table #action-panel .die {
+  position: relative;
+  width: clamp(38px, 28cqw, 48px);
+  height: auto;
+  aspect-ratio: 1;
+  padding: 6px;
+  border-radius: 8px;
+}
+.side-table #action-panel .die-btn.chosen {
+  border-color: var(--seat-color);
+  background: #fffaf2;
+}
+.side-table #action-panel .die-btn.chosen .die { outline: 0; transform: none; }
+.side-table #action-panel .die-btn.chosen .die-state { color: var(--seat-color); }
+.side-table #action-panel .die-btn:enabled:hover { border-color: var(--seat-color); }
+.side-table .turn-dice .spent .die { filter: grayscale(.55); opacity: .58; }
+.side-table #action-panel .undo-tools {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin: 0;
+  padding: 6px;
+  width: 100%;
+  border-top: 1px solid var(--line);
+}
+.side-table #action-panel .undo-round {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  padding: 3px;
+  gap: 3px;
+  font-size: 12px;
+}
+@container (max-width: 168px) {
+  .side-table #action-panel .undo-round .icon { display: none; }
+}
+#app .side-table #action-step {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 0;
+  gap: 4px;
+  padding: 5px 8px;
+  border: none;
+  overflow: auto;
+}
+.side-table #action-step .instruction { font-size: 13px; text-align: center; }
+.side-table #action-step .roll-note { display: none; }
+.side-table #action-step .moves {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.side-table #action-step .move {
+  min-height: 35px;
+  font-size: 14px;
+  padding: 5px;
+  gap: 7px;
+}
+.side-table #action-step .hint {
+  border: none;
+  padding: 2px 0;
+  font-size: 13px;
+}
+#app .side-table #action-step .table-choice {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: flex-start;
+  min-height: 0;
+  max-height: none;
+  line-height: 1.45;
+  background: none;
+  border: none;
+  padding: 2px;
+  gap: 9px;
+}
+.side-table #action-step .table-choice > * { flex: none; min-width: 0; }
+.side-table #action-step .tile { width: 38px; align-self: center; }
+.side-table #action-step .choice-message { display: grid; gap: 4px; }
+.side-table #action-step .choice-message button { text-align: start; padding: 3px 0; }
+.side-table #action-step .choices { grid-template-columns: minmax(0, 1fr); padding: 0; }
+.side-table #action-step .choice { flex-wrap: wrap; gap: 3px; }
+.side-table #action-step .choice > .icon { display: none; }
+.side-table #action-step .choice .tile { width: 27px; }
+.side-table #action-step .choice small { font-size: 12px; }
+.side-table #action-step .confirmation-summary { display: block; }
+.side-table #action-step .confirmation-art { display: block; margin-bottom: 6px; }
+.side-table #action-step .confirmation-summary strong { font-size: 16px; }
+.side-table #action-step .confirmation-summary p { display: block; margin-top: 5px; }
+.side-table #confirmation-detail + p::before { content: none; }
+.side-table #confirmation-benefit { margin-top: 6px; }
+.side-table #action-step .confirmation-controls, .side-table #action-step .ai-tools {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: stretch;
+  gap: 5px;
+  padding-block: 4px;
+}
+.side-table #action-step .confirmation-controls .primary { padding: 5px; min-height: 38px; font-size: 14px; }
+.side-table #action-step .confirmation-controls button { padding-inline: 5px; }
+.side-table #action-step .placement-tiles { flex-direction: column; }
+.side-table #action-step .placement-tile { padding: 4px; }
+.side-table #action-step .placement-tile .tile { width: 27px; }
+.side-table #action-step .placement-cancel { width: 100%; padding: 4px; }
+#app .side-table #action-step .ai-feed { text-align: center; gap: 5px; }
+.side-table #action-step .ai-feed :is(.sold-face, .tile) { width: 44px; align-self: center; }
+.side-table #action-step .ai-tools button { min-width: 0; padding: 4px 3px; white-space: normal; }
+.side-table #action-step .ai-feed [role="status"] { min-height: 0; flex: 0 1 auto; overflow-y: auto; }
+.side-table #action-step .ai-feed strong { display: block; margin-block: 5px; }
+.side-table #action-step .ai-feed small { font-size: 13px; }
+.side-table #action-step .ai-die { display: block; font-size: 14px; margin-bottom: 4px; }
+.side-table #action-step :is(.ai-arrow, .ai-context) { display: none; }
+.side-table #action-step .cargo-picker { flex-wrap: nowrap; }
+.side-table .cargo-picker strong { display: block; }
+.side-table .cargo-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.side-table .cargo-options button { justify-content: space-evenly; padding: 3px; gap: 4px; white-space: normal; }
+.side-table #action-step:has([data-cmd="result"]) { text-align: center; }
+.side-table .goods-stacks .sell-stack small { text-wrap: balance; }
+@container (max-width: 312px) {
+  .side-table .estate-trays h3 { gap: 3px; font-size: 13px; }
+  .side-table .estate-trays h3 .icon { display: none; }
+  .side-table .goods-stacks { --goods-size: 33px; }
+  .side-table .goods-stacks .good-tag { font-size: 11px; gap: 3px 0; }
+  .side-table .goods-stacks .good-tag b { font-size: 11px; }
+}

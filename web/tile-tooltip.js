@@ -31,14 +31,19 @@ export function visibleRect(element, area) {
   return rect.left < rect.right && rect.top < rect.bottom ? rect : null
 }
 
-export function attachTileTooltip(app, tooltip) {
+export function attachTileTooltip(app, tooltip, previewMarket) {
   const building = tooltip.querySelector('.tile')
   const name = tooltip.querySelector('strong')
   const label = tooltip.querySelector('small')
   const effect = tooltip.querySelector('p')
+  const note = tooltip.querySelector('.forecast-note')
   let anchor = null
+  let reset, timer, touched
 
   function hide() {
+    clearTimeout(timer)
+    reset?.()
+    reset = null
     tooltip.hidden = true
     anchor = null
   }
@@ -71,12 +76,18 @@ export function attachTileTooltip(app, tooltip) {
 
   function show(tile) {
     if (!tile || tile === anchor) return
+    if (tile.hasAttribute('data-build') && tile.closest('.forecast, .pending-target')) return
+    hide()
     anchor = tile
     const kind = Number(tile.dataset.scoringBuilding)
     building.innerHTML = kind ? art({ color: 4, kind }) : ''
     name.textContent = tile.dataset.tileName
-    label.textContent = kind ? '建筑计分' : tile.dataset.knowledge ? '知识地块编号 ' + tile.dataset.knowledge : '建造效果'
+    label.textContent = tile.hasAttribute('data-build') ? '建造预览'
+      : kind ? '建筑计分'
+      : tile.dataset.knowledge ? '知识地块编号 ' + tile.dataset.knowledge : '建造效果'
     effect.textContent = tile.getAttribute('aria-description')
+    note.textContent = ''
+    if (tile.hasAttribute('data-forecast')) reset = previewMarket(tile, note)
     tooltip.hidden = false
     position()
   }
@@ -84,6 +95,26 @@ export function attachTileTooltip(app, tooltip) {
   app.addEventListener('pointerover', (e) => {
     if (e.pointerType !== 'touch') show(e.target.closest('[data-tile-name]'))
   })
+  app.addEventListener('pointerdown', (event) => {
+    touched = null
+    clearTimeout(timer)
+    if (event.pointerType !== 'touch') return
+    hide()
+    const tile = event.target.closest('[data-tile-name]')
+    if (tile) timer = setTimeout(() => {
+      show(tile)
+      touched = tile
+    }, 450)
+  })
+  app.addEventListener('pointercancel', hide)
+  app.addEventListener('pointerup', () => clearTimeout(timer))
+  app.addEventListener('click', (event) => {
+    if (touched?.contains(event.target)) {
+      event.preventDefault()
+      event.stopPropagation()
+      touched = null
+    }
+  }, true)
   app.addEventListener('pointerout', (e) => {
     if (
       anchor &&

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { decisionHints } from '../web/decision.js'
+import { cargoConfirmation, cargoOptions, cargoPicker } from '../web/cargo.js'
+import { followUp, noPlacementReason, placementReason } from '../web/preview.js'
 import { board, estate, hero, market, seats, turn } from '../web/view.js'
 
 function example() {
@@ -35,6 +37,38 @@ function example() {
     ],
   }
 }
+test('Forecast counts distinct cells at the cheapest available cost across both dice', () => {
+  const player = example().players[0]
+  const prediction = followUp(player, { die: -1, preview: { builds: [
+    { die: 0, cell: 1, workers: 1 }, { die: 1, cell: 1, workers: 0 }, { die: 1, cell: 2, workers: 1 },
+  ] } })
+  assert.equal(prediction.costs.size, 2)
+  assert.equal(prediction.costs.get(1).workers, 0)
+  assert.match(prediction.summary, /免工 1 格，调点 1 格/)
+})
+
+test('Blocked cells distinguish adjacency, building uniqueness and worker shortages', () => {
+  const state = example()
+  state.players[0].storage = [{ name: '银行', color: 4 }]
+  state.boards[0].forEach(cell => { cell[3] = 4 })
+  state.placementSites = [null, { allowed: [0] }, { allowed: [1], workers: [0, 2] }]
+  assert.match(placementReason(state, 1, 0, 0), /未与已建地块相邻/)
+  assert.match(placementReason(state, 1, 0, 1), /已有「银行」/)
+  assert.match(placementReason(state, 1, 0, 2), /需 2 名工人，现有 1 名，还差 1 名/)
+})
+
+test('Inns fit any terrain, respect region limits and use the white die for worker hints', () => {
+  const state = example()
+  state.players[0].storage = [{ name: '客栈', color: 6 }]
+  state.placementSites = [null, { allowed: [0] }, { allowed: [1], workers: [0, 3], whiteWorkers: 2 }]
+  assert.match(placementReason(state, 0, 0, 1), /区域已有客栈/)
+  assert.equal(placementReason(state, 0, 0, 2), '')
+  state.effect = 8
+  state.white = 4
+  state.players[0].used = [1, 1]
+  assert.match(noPlacementReason(state, -1, 0), /白骰 4 点调至 2 点需 2 名工人/)
+})
+
 test('The selected die highlights its own depot and same-number empty cells', () => {
   const s = example()
   const a = decisionHints(s, 0, true),
@@ -172,6 +206,27 @@ test('An opponent estate is discoverable, inspectable and leads back to the acti
   assert.doesNotMatch(away, /class="hex c\d target-(?:ready|match|adjust)/)
 })
 
+test('Adjacent depots offer unique shipments with quantities attributed to the actual sources', () => {
+  const state = example()
+  state.players[0].goods = [0, 1, 0, 1, 0, 0]
+  state.depotGoods[5] = [0, 1, 2, 0, 0, 0]
+  state.depotGoods[0] = [0, 2, 0, 0, 1, 0]
+  state.actions = [
+    { kind: 'collect', depot: 4, depot2: 5, mask: 6 },
+    { kind: 'collect', depot: 5, depot2: -1, mask: 6 },
+    { kind: 'collect', depot: 5, depot2: 0, mask: 6 },
+    { kind: 'collect', depot: 5, depot2: 0, mask: 18 },
+  ]
+  const options = cargoOptions(state)
+  assert.deepEqual(options.map(option => option.index), [1, 2, 3])
+  assert.deepEqual(options[1].goods, [0, 3, 2, 0, 0, 0])
+  assert.match(cargoPicker(state), /6 \+ 1 号仓/)
+  const preview = cargoConfirmation(state, 2, false)
+  assert.match(preview, /6 号仓取 2号×1、3号×2/)
+  assert.match(preview, /1 号仓取 2号×2，留下 5号×1/)
+  assert.match(preview, /装船后 3 \/ 3 种 · 2号×4、3号×2、4号×1/)
+})
+
 test('Ship markers use current track rank even on a tie, and supply follows the phase and round', () => {
   const s = example()
   const g = { count: 2, humans: 1 }
@@ -179,6 +234,8 @@ test('Ship markers use current track rank even on a tie, and supply follows the 
   s.boards[0][0][3] = 1
   s.players.forEach(p => { p.ships = 1 })
   const html = hero(s, g) + market(s, 0, true, undefined, g)
+  assert.match(html, /第 8 轮/)
+  assert.match(html, /B 阶段 · 3\/5 轮/)
   assert.deepEqual([...html.matchAll(/aria-label="([^"]+)，船轨第 (\d+) 格，顺位第 (\d+)"/g)].map(m => m.slice(1)), [
     ['菲利普', '1', '1'], ['你', '1', '2'],
   ])
@@ -202,6 +259,23 @@ test('Ship markers use current track rank even on a tie, and supply follows the 
   assert.match(newPhase, /C 阶段投货/)
   assert.match(newPhase, /1号 本轮/)
   assert.doesNotMatch(newPhase, /号 已投/)
+})
+
+test('Depot goods show quantity alone and retain accessible identities while loading', () => {
+  const state = example()
+  Object.assign(state, { phase: 1, round: 1, white: 1, phaseGoods: [0, 1, 2, 3, 4] })
+  state.depotGoods[0] = [0, 1, 2, 0, 0, 1]
+  for (const loading of [false, true]) {
+    if (loading) {
+      state.effect = 7
+      state.actions = [{ kind: 'collect', die: -1, depot: 0, depot2: -1, mask: 38 }]
+    }
+    const html = market(state, 0, true)
+    assert.equal(html.includes('load-cargo'), loading)
+    assert.doesNotMatch(html, /class="good-type"/)
+    assert.match(html, /aria-label="3 号货物，共 2 枚"/)
+    assert.match(html, /×2/)
+  }
 })
 
 test('Market, reserve and built tiles expose their own rule text for hover and focus', () => {

@@ -24,7 +24,7 @@ function region(html, id) {
 }
 
 let fixtureId = 0
-async function loadTable(seed = 5, history = [], config = {}) {
+async function loadTable(seed = 5, history = [], config = {}, wide = false) {
   const binary = build()
   let save = { version: 1, count: 2, humans: 2, seed, level: 1, history, ...config }
   const requests = []
@@ -40,6 +40,9 @@ async function loadTable(seed = 5, history = [], config = {}) {
     classList: { add() {}, remove() {} },
     querySelector() {
       return surface
+    },
+    querySelectorAll() {
+      return []
     },
   }
   const app = { ...surface, innerHTML: '' }
@@ -59,7 +62,10 @@ async function loadTable(seed = 5, history = [], config = {}) {
   }
   Object.defineProperties(globalThis, {
     document: { configurable: true, value: document },
-    window: { configurable: true, value: surface },
+    window: { configurable: true, value: {
+      ...surface,
+      matchMedia: () => ({ matches: wide, addEventListener() {} }),
+    } },
     localStorage: {
       configurable: true,
       value: {
@@ -77,8 +83,10 @@ async function loadTable(seed = 5, history = [], config = {}) {
         requests.push(request)
         const flags = request.expansions
         const mask = (flags?.tiles ? 1 : 0) | (flags?.whiteCastles ? 2 : 0) | (flags?.inns ? 4 : 0)
-        const setup = flags ? [2, mask, 1, 1, -1, -1] : [0]
-        const args = [2, request.seed, mode, level, history.length, ...history, ...setup]
+        const setup = flags || request.maps ? [2, mask,
+          ...(request.maps ?? Array(request.count).fill(1)),
+          ...(request.castles ?? Array(request.count).fill(-1))] : [0]
+        const args = [request.count, request.seed, mode, level, history.length, ...history, ...setup]
         state = JSON.parse(
           execFileSync(binary, { input: args.join(' ') + '\n' }),
         )
@@ -178,6 +186,7 @@ async function loadTable(seed = 5, history = [], config = {}) {
     requests,
     get saved() { return structuredClone(save) },
     get html() { return app.innerHTML },
+    get modalHtml() { return content.innerHTML },
     get state() {
       return state
     },
@@ -194,6 +203,8 @@ test('New games offer a single tile pack without inns and preserve old saves unt
   assert.match(table.html, /新六角片 · 客栈/)
   assert.match(guide('tiles', legacy), /客栈/)
   const form = table.newGameForm()
+  assert.doesNotMatch(form, /data-start=|data-field="castle"|data-cmd="castle:/)
+  assert.match(form, /先确定行动顺位，再依次选择起始城堡/)
   assert.equal(form.match(/type="checkbox"/g).length, 1)
   assert.match(form, /板块扩展包/)
   for (const kind of [10, 9]) {
@@ -203,6 +214,8 @@ test('New games offer a single tile pack without inns and preserve old saves unt
   assert.deepEqual(table.saved.expansions, legacy)
   for (const enabled of [true, false]) {
     await table.submitNewGame(enabled)
+    assert.match(table.html, /开局顺位/)
+    assert.doesNotMatch(table.html, /id="action-panel"|公共货仓|data-cmd="die:/)
     const expected = { tiles: enabled, whiteCastles: enabled, inns: false }
     assert.deepEqual(table.saved.expansions, expected)
     assert.deepEqual(table.state.expansions, expected)
@@ -211,6 +224,50 @@ test('New games offer a single tile pack without inns and preserve old saves unt
     assert.doesNotMatch(guide('tiles', expected), /客栈/)
     assert.equal(table.newGameForm().includes('name="tilePack" checked'), enabled)
   }
+})
+
+test('Human starts follow the drawn order, survive reload and keep first turn and workers intact', async () => {
+  for (const count of [2, 3, 4]) {
+    const maps = [10, 18, 4, 1].slice(0, count)
+    let table = await loadTable(5, [], {
+      count, humans: count, maps, castles: Array(count).fill(-1), opening: { index: 0 },
+    })
+    const { order, boards } = table.state
+    const chosen = []
+    for (const [i, id] of order.entries()) {
+      const cell = boards[maps[id] - 1].findIndex(c => c[3] === 0)
+      chosen[id] = cell
+      assert.ok(table.html.includes(`data-cmd="lock-start:${id}" disabled`))
+      assert.doesNotMatch(table.html, /id="action-panel"|公共货仓|data-cmd="die:/)
+      table.click(`castle:${id}:${cell}`)
+      if (i === 0) table = await loadTable(5, [], table.saved)
+      assert.ok(table.html.includes(`data-cmd="castle:${id}:${cell}" aria-pressed="true"`))
+      table.click(`lock-start:${id}`)
+      await nextTurn()
+    }
+    assert.equal(table.saved.opening, undefined)
+    assert.equal(table.state.active, order[0])
+    assert.deepEqual(table.state.order, order)
+    assert.deepEqual(table.saved.castles, chosen)
+    assert.match(table.html, /id="action-panel"/)
+    assert.deepEqual(table.state.players.map(p => p.estate.findIndex(Boolean)), chosen)
+    assert.deepEqual(order.map(id => table.state.players[id].workers), order.map((_, i) => i + 1))
+    assert.ok(table.requests.every(request => request.seed === 5 && request.mode === 0))
+  }
+})
+
+test('The duel opponent uses the expert start for its actual place in the order', async () => {
+  const positions = new Set()
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const table = await loadTable(seed, [], { humans: 1, maps: [2, 2], castles: [-1, -1], opening: { index: 0 } })
+    const index = table.state.order.indexOf(1)
+    positions.add(index)
+    assert.equal(table.saved.castles[1], table.state.expertStarts[1][index])
+    assert.equal(table.saved.castles[0], -1)
+    assert.doesNotMatch(table.html, /id="action-panel"/)
+    assert.equal(table.requests.length, 1)
+  }
+  assert.equal(positions.size, 2)
 })
 
 test('Only three difficulties remain and old model saves resume at advanced level', async () => {
@@ -229,12 +286,146 @@ test('Only three difficulties remain and old model saves resume at advanced leve
   }
 })
 
+test('A preview identifies the die and target before the game saves or consumes the action', async () => {
+  const history = [8, 6, 0, 6, 2]
+  const table = await loadTable(1, history, { humans: 1 })
+  assert.match(table.html, /rival-arrival/)
+  table.click('next-ai')
+  await nextTurn()
+  assert.equal(table.requests.length, 2)
+  assert.deepEqual(table.history, history)
+  assert.match(table.step(), /准备行动/)
+  const move = table.state.log.at(-1)
+  assert.ok(table.step().includes(move[4].split(' · 骰')[0]))
+  assert.ok(table.step().includes(`第 ${move[5].die + 1} 枚骰子 · ${move[5].face} 点`))
+  assert.match(table.html, /将使用/)
+  table.click('toggle-ai')
+  assert.match(table.step(), /已暂停/)
+  assert.deepEqual(table.history, history)
+  table.click('next-ai')
+  assert.match(table.step(), /执行中/)
+  assert.deepEqual(table.history, history)
+  table.click('next-ai')
+  assert.deepEqual(table.history, [...history, table.state.choice])
+  assert.equal(table.requests.length, 2)
+  assert.match(table.step(), /行动结果/)
+  assert.match(table.html, /class="rival-row" aria-current="step"/)
+  assert.match(table.html, /刚使用/)
+  table.click('player-log:1')
+  assert.ok(table.modalHtml.includes(move[4]))
+  assert.match(table.modalHtml, /菲利普的行动记录/)
+})
+
+test('Inspecting an opponent move restores the original die and preserves the pending human choice', async () => {
+  const history = [8, 6, 0, 6, 2, 11, 9, 4]
+  const table = await loadTable(1, history, { humans: 1 }, true)
+  table.click('kind:workers')
+  const pending = table.step()
+  const saved = table.saved
+  assert.match(table.html, /逐步回看/)
+  assert.match(table.html, /<section class="phase-strip"[^>]*>[\s\S]*<section class="rival-log"[\s\S]*逐步回看[\s\S]*分数明细/)
+  assert.doesNotMatch(region(table.html, 'estate-panel-1'), /rival-log/)
+  table.click('trace:6')
+  await nextTurn()
+  assert.deepEqual(table.requests.at(-1).history, history.slice(0, 5))
+  assert.match(table.html, /将使用/)
+  assert.match(table.step(), /返回对局/)
+  assert.doesNotMatch(region(table.html, 'estate-panel-1'), /rival-log/)
+  table.click('trace:7')
+  await nextTurn()
+  assert.deepEqual(table.requests.at(-1).history, history.slice(0, 6))
+  table.click('leave-trace')
+  assert.equal(table.step(), pending)
+  assert.deepEqual(table.saved, saved)
+  assert.ok(table.requests.every(req => req.mode === 0))
+})
+
+test('Paused opponents advance once and keep their review available', async () => {
+  const table = await loadTable(1, [8, 6, 0, 6, 2], { humans: 1 })
+  table.click('toggle-ai')
+  assert.match(table.step(), /已暂停/)
+  table.click('next-ai')
+  await nextTurn()
+  assert.equal(table.history.length, 5)
+  assert.match(table.step(), /准备行动/)
+  table.click('next-ai')
+  assert.match(table.step(), /执行中/)
+  table.click('next-ai')
+  assert.equal(table.history.length, 6)
+  assert.match(table.step(), /第 1 步/)
+  assert.match(table.step(), /继续自动/)
+  table.click('opponents')
+  assert.match(table.modalHtml, /菲利普 · 第 2 轮/)
+  assert.match(table.modalHtml, /data-cmd="replay:6"/)
+  assert.ok(table.modalHtml.includes(table.state.log.at(-1)[4]))
+  assert.equal(table.requests.length, 2)
+})
+
+test('Wide duels put dice in the active header and confirmation and undo below both boards', async () => {
+  const table = await loadTable(5, [], {}, true)
+  assert.match(table.html, /duel-table docked/)
+  assert.ok(table.html.endsWith(region(table.html, 'action-panel')))
+  assert.doesNotMatch(region(table.html, 'action-panel'), /data-cmd="die:/)
+  assert.equal(table.html.match(/data-cmd="die:/g).length, 2)
+  for (const id of [0, 1])
+    assert.ok(region(table.html, 'estate-panel-' + id).includes(`data-cmd="player-log:${id}"`))
+  assert.match(region(table.html, 'estate-panel-1'), /resting-dice/)
+  table.click('die:1')
+  assert.match(region(table.html, 'estate-panel-0'), /data-cmd="die:1" aria-pressed="true"/)
+  assert.ok(table.step().includes(`已选 ${table.state.players[0].dice[1]} 点`))
+  await table.confirmMove('workers', () => table.click('kind:workers'))
+  table.click('undo-round')
+  assert.match(table.html, /class="table-scroll" inert/)
+  assert.match(table.step(), /data-cmd="confirm-undo"/)
+  table.click('cancel-undo')
+  assert.match(table.step(), /data-cmd="kind:take"/)
+})
+
+test('The last opposing action keeps the old round and dice visible until handoff', async () => {
+  const table = await loadTable(2, [11, 5, 1, 3], { humans: 1 }, true)
+  function checkLogPlacement() {
+    assert.equal(table.html.match(/class="rival-log"/g)?.length, 1)
+    assert.ok(table.html.indexOf('class="rival-log"') < table.html.indexOf('class="table-scroll"'))
+    assert.doesNotMatch(region(table.html, 'estate-panel-1'), /rival-log/)
+  }
+  const original = table.state
+  assert.equal(original.active, 1)
+  table.click('next-ai')
+  await nextTurn()
+  checkLogPlacement()
+  table.click('toggle-ai')
+  table.click('next-ai')
+  assert.match(table.step(), /执行中/)
+  checkLogPlacement()
+  table.click('next-ai')
+  checkLogPlacement()
+  assert.equal(table.state.round, 2)
+  assert.match(table.step(), /开始我的回合/)
+  assert.match(table.html, /class="round-badge"[^>]*><strong>第 1 轮/)
+  assert.ok(table.html.includes(`本轮投入 ${original.white} 号仓`))
+  const shownDice = [...region(table.html, 'estate-panel-1').matchAll(/data-face="(\d)"/g)]
+  assert.deepEqual(shownDice.slice(0, 2).map(match => Number(match[1])), original.players[1].dice)
+  assert.match(table.step(), /行动结果/)
+  assert.match(region(table.html, 'estate-panel-1'), /data-cmd="die:0"/)
+  assert.match(region(table.html, 'estate-panel-0'), /resting-dice/)
+  table.click('next-ai')
+  checkLogPlacement()
+  assert.match(table.html, /class="round-badge"[^>]*><strong>第 2 轮/)
+  assert.ok(table.html.includes(`本轮投入 ${table.state.white} 号仓`))
+  assert.match(table.step(), /data-cmd="kind:take"/)
+  assert.match(region(table.html, 'estate-panel-0'), /data-cmd="die:0"/)
+  assert.match(region(table.html, 'estate-panel-1'), /resting-dice/)
+  assert.equal(table.requests.length, 2)
+})
+
 test('Undo restores the loaded round, including AI actions, and persists its exact starting position', async () => {
   const previousRounds = [8, 6, 0, 6, 2]
   const aiActions = [11, 9, 4]
   const table = await loadTable(1, [...previousRounds, ...aiActions], { humans: 1 })
   assert.equal(table.state.round, 2)
+  assert.match(table.html, /data-cmd="undo-step"[^>]* disabled/)
   table.click('kind:workers')
+  table.click('confirm-action')
   await nextTurn()
   const before = table.saved
   table.click('undo-round')
@@ -260,6 +451,64 @@ test('Undo restores the loaded round, including AI actions, and persists its exa
   })))
 })
 
+test('Recruiting requires confirmation and step undo preserves the previous move and dice', async () => {
+  const table = await loadTable()
+  await table.confirmMove('take', () => table.click('depot:0:0'))
+  const before = table.state
+  await table.confirmMove('workers', () => table.click('kind:workers'))
+  assert.equal(table.state.players[0].workers, before.players[0].workers + 2)
+  table.click('undo-step')
+  await nextTurn()
+  assert.deepEqual(table.history, [0])
+  assert.deepEqual(table.state, before)
+  table.click('undo-step')
+  await nextTurn()
+  assert.deepEqual(table.history, [])
+  assert.match(table.html, /data-cmd="undo-step"[^>]* disabled/)
+})
+
+test('Previews show the remaining roll, immediate points and bonus before committing', async () => {
+  const table = await loadTable()
+  table.click('depot:0:0')
+  const benefit = region(table.step(), 'confirmation-benefit')
+  assert.match(benefit, /余骰 3 点/)
+  assert.match(benefit, /免工 2 格/)
+  const forecast = table.step()
+  table.click('cell:11')
+  assert.equal(table.step(), forecast)
+  assert.deepEqual(table.history, [])
+  table.click('confirm-action')
+  await nextTurn()
+  table.click('cell:11')
+  assert.match(table.step(), /即时 \+11 分（区域 \+1、阶段 \+10）/)
+  assert.match(table.step(), /免费出售一叠货物/)
+  assert.deepEqual(table.history, [0])
+  table.click('confirm-action')
+  await nextTurn()
+  assert.equal(table.state.effect, 2)
+  table.click('kind:skip')
+  assert.match(table.step(), /确认放弃/)
+  table.click('cancel-confirmation')
+  assert.equal(table.state.effect, 2)
+  table.click('undo-step')
+  await nextTurn()
+  assert.deepEqual(table.history, [0])
+  assert.equal(table.state.players[0].score, 0)
+})
+
+test('The live ledger distinguishes a completed region from unawarded resources', async () => {
+  const table = await loadTable()
+  await table.confirmMove('take', () => table.click('depot:0:0'))
+  await table.confirmMove('place', () => table.click('cell:11'))
+  table.click('scores')
+  assert.match(table.modalHtml, /终局试算 · 尚未计入当前得分/)
+  assert.match(table.modalHtml, /当前得分<\/th><td>11<\/td>/)
+  assert.match(table.modalHtml, /区域面积 \+1 · 阶段奖励 \+10/)
+  assert.deepEqual(table.state.players[0].finalPoints, [0, 0, 0, 0])
+  assert.equal(table.state.players[0].projectedPoints[0], 3)
+  assert.equal(table.state.effect, 2)
+})
+
 test('Undo at game end restores only phase E round five, including the original roll and final scoring', async () => {
   const binary = build()
   const moves = []
@@ -278,6 +527,16 @@ test('Undo at game end restores only phase E round five, including the original 
     state = snapshot()
   }
   const table = await loadTable(4, moves)
+  assert.match(table.html, /第 25 轮/)
+  assert.equal(table.state.log.at(-1)[3], 0)
+  table.click('result')
+  assert.match(table.modalHtml, /终局加分合计/)
+  assert.match(table.modalHtml, /最终得分/)
+  assert.doesNotMatch(table.modalHtml, /终局试算/)
+  for (const [id, player] of table.state.players.entries()) {
+    assert.ok(table.modalHtml.includes(`data-result-seat="${id}">${player.score}</td>`))
+    assert.deepEqual(player.finalPoints, player.projectedPoints)
+  }
   table.click('undo-round')
   assert.match(table.step(), /E 阶段第 5 轮/)
   table.click('confirm-undo')
@@ -337,8 +596,20 @@ test('Selecting a die, taking, building in either order, selling, and buying use
   assert.match(soldTray(0), new RegExp(soldCount + ' 枚 · 1 种'))
   assert.match(soldTray(0), new RegExp('aria-label="' + (good + 1) + ' 号货物，共 ' + soldCount + ' 枚"'))
   assert.match(soldTray(1), />暂无已售货物<\/section>/)
+  const record = table.state.log.at(-1)[5]
+  assert.equal(record.good, good)
+  assert.equal(record.quantity, soldCount)
+  assert.equal(record.face, 0)
+  const soldStep = table.history.length
   await confirmMove('buy', () => click('depot:6:0'))
   assert.equal(table.state.players[0].silver, 0)
+  const reloaded = await loadTable(5, table.history)
+  reloaded.click('sales:0')
+  assert.ok(reloaded.modalHtml.includes(`${good + 1} 号货物 ×${soldCount}`))
+  assert.ok(reloaded.modalHtml.includes(`卖货得分 ${soldCount * 2} 分`))
+  assert.match(reloaded.modalHtml, /奖励出售/)
+  assert.equal(reloaded.modalHtml.match(/未出售/g).length, 5)
+  assert.ok(reloaded.modalHtml.includes(`data-cmd="replay:${soldStep}"`))
 })
 
 test('A placement preview keeps its tile on map clicks until explicit confirmation', async () => {
@@ -460,6 +731,13 @@ test('Full reserve replacement and a search suggestion stay in the same action p
 test('A ship with multiple cargo choices uses the action panel for its choices', async () => {
   const history = [15, 14, 13, 15, 14, 14, 31, 15, 6, 12]
   const table = await loadTable(7, history)
+  assert.match(table.step(), /装船 · 已存 2 \/ 3 种/)
+  table.click('cargo:2')
+  assert.match(table.step(), /3 号仓取 1号×1/)
+  table.click('cancel-confirmation')
+  table.click('play:0')
+  assert.match(table.step(), /确认空船返航/)
+  table.click('cancel-confirmation')
   table.click('cargo:5')
   const step = table.step()
   assert.match(step, /装船/)
@@ -471,6 +749,14 @@ test('A ship with multiple cargo choices uses the action panel for its choices',
   table.cancelChoice()
   assert.deepEqual(table.history, history)
   assert.equal(table.requests.length, 1)
+  await table.confirmMove('collect', () => {
+    table.click('cargo:5:3')
+    assert.match(table.step(), /6 号仓取 4号×1，留下 5号×1/)
+    assert.match(table.step(), /装船后 3 \/ 3 种/)
+  })
+  assert.equal(table.state.depotGoods[5][3], 0)
+  assert.equal(table.state.depotGoods[5][4], 1)
+  assert.equal(table.state.players[1].goods[3], 1)
 })
 
 test('Knowledge 6 asks how to pay only when both methods are legal', async () => {

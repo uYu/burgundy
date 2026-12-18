@@ -133,7 +133,7 @@
 .board-decision-key .key-match {
   width: 13px;
   height: 13px;
-  border: 1.5px solid var(--wine);
+  border: 1px dashed #906e5c;
 }
 .board-decision-key .key-ready,
 .hex.target-ready .cell-mark {
@@ -146,14 +146,8 @@
   background: #ffecb9;
   border: 1px solid #96713a;
 }
-.hex.target-muted {
+.hex:is(.target-muted, .target-match) {
   --cell-shade: #241c1a1a;
-}
-.hex.target-match {
-  background: var(--match-ink, #65253a);
-}
-.hex.target-match .hex-face {
-  inset: 2px;
 }
 .hex.target-ready {
   background: #325d45;
@@ -161,14 +155,15 @@
 .hex.target-ready .hex-face {
   inset: 3px;
 }
-.placing .hex.target-adjust:not(.pending-target) {
+.hex.target-adjust:not(.pending-target) {
   background: #815114;
 }
-.placing .hex.target-adjust:not(.pending-target) .hex-face {
+.hex.target-adjust:not(.pending-target) .hex-face {
   inset: 3px;
 }
-.placing .hex.target-muted {
-  --cell-shade: #241c1a26;
+.placing .hex.target-muted,
+.forecast .hex:not(.built, [data-cost]) {
+  filter: saturate(.72) brightness(.93);
 }
 .hex.target-ready .cell-mark {
   box-shadow: 0 0 0 1px #fff5d8;
@@ -205,9 +200,8 @@
   font-size: clamp(13px, 3.65cqi, 19px);
   line-height: 1;
 }
-.hex.same-face .cell-value {
-  border-color: var(--wine);
-  box-shadow: 0 0 0 1.5px var(--wine);
+.hex.target-match .cell-value {
+  border: 1px dashed #906e5c;
 }
 .hex .cell-mark {
   position: absolute;
@@ -237,6 +231,38 @@
 .hex:not(:disabled):focus-visible .hex-face {
   inset: 4px;
 }
+.forecast .hex:not(.built) {
+  background: var(--edge);
+}
+.forecast .hex .hex-face { inset: 1.5px; padding: 0; }
+.forecast .hex::before,
+.forecast .cell-mark,
+.forecast .placement-hover { display: none; }
+.forecast .hex[data-cost] {
+  --rim: #986316;
+  background: var(--rim);
+  filter: none;
+}
+.forecast .hex[data-cost="✓"] { --rim: #285c42; }
+.forecast .hex[data-cost] .hex-face {
+  inset: 3px;
+  padding-bottom: 18%;
+}
+.forecast .hex[data-cost]::after {
+  content: attr(data-cost);
+  position: absolute;
+  bottom: 11%;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 15px;
+  padding: 1px 4px;
+  color: #fffef4;
+  background: var(--rim);
+  border-radius: 8px;
+  font: 700 11px/1.15 var(--sans);
+}
+.forecast .hex.drop-target { background: var(--wine); }
+.forecast .hex.drop-target .hex-face { inset: 4px; }
 @media (max-width: 400px) {
   .turn .die-btn {
     padding: 3px;

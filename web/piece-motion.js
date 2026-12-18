@@ -61,7 +61,7 @@ export function capturePieces(app) {
   }
 }
 
-export function animatePieces(app, before, previousState, nextState, action) {
+export function animatePieces(app, before, previousState, nextState, action, durationScale = 1) {
   const view = motionWindow(app)
   if (!view || !before || !action || app.ownerDocument.hidden) return
   const actor = previousState.active
@@ -228,6 +228,7 @@ export function animatePieces(app, before, previousState, nextState, action) {
     }
   }
   if (!flights.length) return
+  for (const flight of flights) flight.playbackRate = 1 / durationScale
   if (tableOnly && tableArea) clipMotionLayer(layer, tableArea)
   function clear() {
     layer.remove()

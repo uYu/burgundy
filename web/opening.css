@@ -1,0 +1,116 @@
+.opening {
+  width: min(1060px, 100%);
+  margin: clamp(0px, 3dvh - 22px, 32px) auto 0;
+  font-variant-numeric: tabular-nums;
+}
+.opening header, .opening h1, .opening li, .opening li span, .castle-options button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.opening header { justify-content: space-between; color: #70624f; }
+.opening h1, .opening h2 { font: 700 clamp(21px, 2vw, 28px)/1.4 var(--serif); color: var(--wine); }
+.opening ol {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin: 14px 0;
+  padding: 0;
+}
+.opening li {
+  padding: 12px 14px;
+  background: #fbf8f1;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.opening li[aria-current] {
+  background: #fffdf8;
+  border-color: var(--seat-color);
+  box-shadow: inset 4px 0 var(--seat-color);
+}
+.opening li b {
+  color: white;
+  background: var(--seat-color);
+  padding: 3px 9px;
+  border-radius: 4px;
+}
+.opening li strong { font: 700 18px var(--serif); }
+.opening li small { margin-left: auto; font-size: 13px; color: var(--seat-color); font-weight: 600; }
+.opening li span { gap: 5px; color: #6a5848; }
+.opening-body { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(330px, 1fr); }
+.opening-board { display: grid; grid-template-rows: 1fr auto; }
+.opening-board .map {
+  background: radial-gradient(ellipse at center, #f8f0e0, #f5eee1 86%);
+  padding: 16px;
+}
+.opening-board .legend { border-bottom: none; border-top: 1px solid var(--line); }
+.opening-board .hexmap { width: min(100%, max(415px, 100dvh - 320px), 560px); }
+.opening-board .hex:not(.c0) { opacity: .78; }
+.opening-board .hex.c0 {
+  background: #672032;
+  color: #ffefd0;
+}
+.opening-board .hex.c0 .terrain-print { color: white; }
+.opening-board .hex.c0 .hex-face { inset: 3px; }
+.opening-board .hex.c0:is(:enabled:hover, :focus-visible, [aria-pressed="true"]) { background: #f4b33e; }
+.opening-board .hex.c0:is(:enabled:hover, :focus-visible, [aria-pressed="true"]) .hex-face { inset: 5px; }
+.opening-board .hex.c0.built::after {
+  position: absolute;
+  bottom: 12%;
+  left: 50%;
+  transform: translateX(-50%);
+  content: '✓';
+  background: #ffda8a;
+  color: #481127;
+  width: 1.4em;
+  border-radius: 50%;
+  font: bold 14px/1.4 var(--sans);
+}
+.opening-picker {
+  border-left: 1px solid var(--line);
+  padding: clamp(20px, 3vw, 40px);
+  display: grid;
+  align-content: center;
+  gap: 10px;
+}
+.opening-rank { color: #665337; font-weight: 600; }
+.opening-picker p { color: #5a4d40; }
+.opening-picker .muted { font-size: 13px; text-align: center; }
+.castle-options { display: grid; gap: 8px; margin: 10px 0; }
+.castle-options button {
+  gap: 12px;
+  padding: 9px 14px;
+  background: #fffcf7;
+  border: 1px solid #d4c7b3;
+  border-radius: 5px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.castle-options span { margin-left: auto; color: #735d48; font-size: 14px; }
+.castle-options small { background: #e4ecdf; color: #2d553e; padding: 1px 6px; border-radius: 3px; }
+.castle-options .icon { color: var(--wine); }
+.castle-options button:is(:enabled:hover, [aria-pressed="true"]) {
+  border-color: var(--wine);
+  background: #f8ebe5;
+  color: var(--wine);
+}
+.opening-picker .primary { font-size: 16px; }
+.opening-picker .primary:disabled { background: #ded6cc; color: #756953; }
+@media (max-width: 760px) {
+  .opening ol { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .opening li { padding: 8px; font-size: 12px; gap: 4px 7px; }
+  .opening li small { font-size: 12px; }
+  .opening li strong { font-size: 15px; }
+  .opening-body { display: block; }
+  .opening-board .hexmap { width: min(100%, 42dvh); }
+  .opening-board .map { padding: 10px; }
+  .opening-board .legend { display: none; }
+  .opening-picker { padding: 14px; gap: 5px; border-left: 0; }
+  .castle-options { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 5px 0; }
+  .castle-options button { gap: 5px; padding: 7px 6px; font-size: 13px; }
+  .castle-options .icon { display: none; }
+  .castle-options span { font-size: 12px; }
+}

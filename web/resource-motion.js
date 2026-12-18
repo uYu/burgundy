@@ -93,7 +93,7 @@ export function animateResources(app, previous, next) {
     const seat = app.querySelector(`[data-player="${i}"]`)
     const board = app.querySelector(`[data-view-seat="${i}"]`)
     const score = results
-      ? results.querySelector(`[data-result-seat="${i}"] h3 b`)
+      ? results.querySelector(`[data-result-seat="${i}"]`)
       : seat?.querySelector('.seat-score')
     const targets = {
       score,

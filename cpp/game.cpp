@@ -235,7 +235,8 @@ PlacementPoints scoreRegion(PublicState& s, Player& p, Color color, int cell) {
     if (size < 8 && std::any_of(region.begin(), region.end(),
             [&](int i) { return p.estate[i]->color == Color::Inn; })) ++size;
     PlacementPoints points;
-    points.region = size * (size + 1) / 2 + 12 - 2 * s.phase;
+    points.phaseBonus = 12 - 2 * s.phase;
+    points.region = size * (size + 1) / 2 + points.phaseBonus;
     p.score += points.region;
     int c = colorIndex(color);
     if (s.bonusClaims[c] >= 2) return points;
@@ -310,8 +311,12 @@ bool canPlaceTile(const Player& p, const Tile& tile, int cell) {
 }
 
 int placementWorkerCost(const Player& p, int die, int cell) {
+    return die == -1 ? 0 : placementRollCost(p, p.dice[die], cell);
+}
+
+int placementRollCost(const Player& p, int roll, int cell) {
     const Cell& site = board(p.map)[cell];
-    return workerCost(p, die, site.die, freePlacementStep(p, site.color));
+    return rollCost(p, roll, site.die, freePlacementStep(p, site.color));
 }
 
 int saleWorkerCost(const Player& p, int die, int good) {
@@ -483,10 +488,7 @@ void legalActions(const PublicState& s, std::vector<Action>& out, const Placemen
             for (auto& a : out) {
                 if (a.kind == Kind::Take) a.workers = rollCost(p, s.whiteDie, a.depot + 1, p.knowledge[12]);
                 if (a.kind == Kind::Sell) a.workers = rollCost(p, s.whiteDie, a.good + 1, false);
-                if (a.kind == Kind::Place) {
-                    const auto& c = board(p.map)[a.cell];
-                    a.workers = rollCost(p, s.whiteDie, c.die, freePlacementStep(p, c.color));
-                }
+                if (a.kind == Kind::Place) a.workers = placementRollCost(p, s.whiteDie, a.cell);
             }
             out.erase(std::remove_if(out.begin(), out.end(), [&](const Action& a){
                 return a.workers > p.workers;
@@ -578,10 +580,18 @@ PlacementPoints applyActionEffects(PublicState& s, const Action& a) {
     return {};
 }
 
-bool applyBeforeReveal(PublicState& s, const Action& a) {
-    if (a.kind == Kind::End) return endTurn(s);
-    applyActionEffects(s, a);
+bool applyBeforeReveal(PublicState& s, const Action& a, ActionReport* report) {
     const auto& p = s.players[s.active];
+    if (report) *report = {{}, -p.score, -p.silver, -p.workers, -p.ships};
+    const auto points = applyActionEffects(s, a);
+    if (report) {
+        report->points = points;
+        report->score += p.score;
+        report->silver += p.silver;
+        report->workers += p.workers;
+        report->ships += p.ships;
+    }
+    if (a.kind == Kind::End) return endTurn(s);
     if (s.effect != Effect::None || !p.used[0] || !p.used[1] || canBuy(s) || canHire(p)) return false;
     return endTurn(s);
 }
@@ -594,11 +604,11 @@ void revealRound(State& s) {
     ++s.depotGoods[s.whiteDie - 1][s.phaseGoods[s.round - 1]];
 }
 
-void apply(State& s, const Action& a) {
-    if (applyBeforeReveal(s, a)) revealRound(s);
+void apply(State& s, const Action& a, ActionReport* report) {
+    if (applyBeforeReveal(s, a, report)) revealRound(s);
 }
 
-FinalPoints endPoints(const Player& p) {
+FinalPoints endPoints(const Player& p, KnowledgeScores* scores) {
     BuildingCounts buildings{};
     std::array<bool,Geese + 1> animals{};
     for (const auto& tile : p.estate) {
@@ -606,26 +616,33 @@ FinalPoints endPoints(const Player& p) {
         if (tile->color == Color::Pasture) animals[tile->kind] = true;
         if (tile->color == Color::Building) ++buildings[tile->kind];
     }
-    return endPoints(p, buildings, std::count(animals.begin(), animals.end(), true));
+    return endPoints(p, buildings, std::count(animals.begin(), animals.end(), true), scores);
 }
 
-FinalPoints endPoints(const Player& p, const BuildingCounts& buildings, int animalTypes) {
+FinalPoints endPoints(const Player& p, const BuildingCounts& buildings, int animalTypes, KnowledgeScores* scores) {
     FinalPoints points;
+    if (scores) scores->fill(0);
+    const auto award = [&](int number, int amount) {
+        if (scores) (*scores)[number] = amount;
+        points.knowledge += amount;
+    };
     points.silver = p.silver;
     points.workers = p.workers / 2;
     points.goods = std::accumulate(p.goods.begin(), p.goods.end(), 0);
-    if (p.knowledge[15]) points.knowledge += 3 * countTypes(p.sold);
-    bool scoresBuildings = p.knowledge[29];
-    if (scoresBuildings) points.knowledge += 4 * buildings[WhiteCastle];
-    for (int k = 16; k <= 23; ++k)
-        if (p.knowledge[k]) {
-            scoresBuildings = true;
-            points.knowledge += 4 * buildings[scoringBuilding(k)];
-        }
-    if (scoresBuildings) points.knowledge += 4 * buildings[Crane];
-    if (p.knowledge[24]) points.knowledge += 4 * animalTypes;
-    if (p.knowledge[25]) points.knowledge += std::accumulate(p.sold.begin(), p.sold.end(), 0);
-    if (p.knowledge[26]) points.knowledge += 2 * countTypes(p.bonuses);
+    if (p.knowledge[15]) award(15, 3 * countTypes(p.sold));
+    // A crane scores once. Attribute it to the first eligible knowledge tile
+    // so that the per-tile breakdown always adds up to the engine total.
+    int cranes = buildings[Crane];
+    const auto scoreBuildings = [&](int k) {
+        if (!p.knowledge[k]) return;
+        award(k, 4 * (buildings[scoringBuilding(k)] + cranes));
+        cranes = 0;
+    };
+    for (int k = 16; k <= 23; ++k) scoreBuildings(k);
+    scoreBuildings(29);
+    if (p.knowledge[24]) award(24, 4 * animalTypes);
+    if (p.knowledge[25]) award(25, std::accumulate(p.sold.begin(), p.sold.end(), 0));
+    if (p.knowledge[26]) award(26, 2 * countTypes(p.bonuses));
     return points;
 }
 
@@ -667,11 +684,16 @@ std::string actionLabel(const State& s, const Action& a) {
             break;
         case Kind::Collect: {
             if (!a.mask) return "空船返航";
-            label = "从" + depotName(a.depot);
-            if (a.depot2 >= 0) label += "和" + depotName(a.depot2);
-            label += "装载货物";
-            for (int g = 0; g < 6; ++g)
-                if (a.mask & (1 << g)) label += " " + std::to_string(g + 1) + "号";
+            for (int depot : {a.depot, a.depot2}) {
+                if (depot < 0) continue;
+                std::string cargo;
+                for (int good = 0; good < 6; ++good) {
+                    int count = s.depotGoods[depot][good];
+                    if (count && (a.mask & (1 << good)))
+                        cargo += " " + std::to_string(good + 1) + "号×" + std::to_string(count);
+                }
+                if (!cargo.empty()) label += (label.empty() ? "从" : "，从") + depotName(depot) + "装载" + cargo;
+            }
             break;
         }
         case Kind::Skip: label = "放弃本次建筑奖励"; break;

@@ -1,0 +1,471 @@
+/* A two-player landscape table. The dice stay with their estate while the
+   shared action row stays within reach, including during opponent playback. */
+body:has(#app .docked) {
+  --unit: clamp(.74px, min(.059vw, .11dvh), 1.18px);
+  --table-width: 1960px;
+  --table-gutter: max(9px, .7vw);
+  --table-gap: max(8px, .66vw);
+  --paper: #f8f5ef;
+  --ivory: #fffdf8;
+  --ink: #33251e;
+  --wine: #842238;
+  --line: #cfbea7;
+  --bar: max(60px, 76 * var(--unit));
+  --serif: 'Songti SC', 'Noto Serif CJK SC', 'Noto Serif SC', Georgia, serif;
+  --desk-text: clamp(13px, 1vw, 18px);
+  background: linear-gradient(130deg, #fffcf6, #f4efe8 53%, #faf6ef);
+}
+body:has(.docked) .topbar { background: transparent; }
+body:has(.docked) .top-inner { height: calc(55 * var(--unit)); }
+body:has(.docked) .brand { color: var(--wine); }
+body:has(.docked) .brand svg { width: calc(44 * var(--unit)); height: calc(47 * var(--unit)); }
+body:has(.docked) .brand > span:last-child { font-size: calc(26 * var(--unit)); }
+body:has(.docked) .brand small { font-size: max(8px, 10 * var(--unit)); line-height: 1.3; }
+body:has(.docked) .top-inner nav { gap: 2.3vw; }
+body:has(.docked) .top-inner nav button,
+body:has(.docked) .new-game { font: 650 calc(21 * var(--unit))/1.4 var(--serif); color: #382820; }
+body:has(.docked) .top-inner .nav-current { color: var(--wine); }
+body:has(.docked) .new-game { padding-block: 4px; border-color: #a08661; }
+
+#app:has(.docked) .phase-strip {
+  --status-height: max(46px, 56 * var(--unit));
+  margin-top: calc(9 * var(--unit));
+  height: var(--status-height);
+  min-height: var(--status-height);
+  padding: 3px 9px 3px 4px;
+  background: linear-gradient(100deg, #fffdf9, #f1eae0);
+  gap: calc(20 * var(--unit));
+}
+#app:has(.docked) .phase-strip::before { content: none; }
+#app:has(.docked) .round-badge {
+  order: -2;
+  background: linear-gradient(#9b3948, #7d2033);
+  padding: calc(7 * var(--unit)) calc(17 * var(--unit));
+  font: 650 var(--desk-text)/1.3 var(--serif);
+}
+#app:has(.docked) .round-badge strong { font-size: calc(23 * var(--unit)); }
+#app:has(.docked) .round-badge small { font-size: .75em; color: #fff3e6; }
+#app:has(.docked) .last-turn {
+  display: flex;
+  align-items: center;
+  border-left: 1px solid #b08b61;
+  border-radius: 0;
+  padding-inline-start: calc(19 * var(--unit));
+  min-width: 0;
+}
+#app:has(.docked) .last-turn :is(strong, span, b),
+#app:has(.docked) .score-link { font: 700 calc(19 * var(--unit))/1.3 var(--serif); }
+#app:has(.docked) .last-turn :is(strong, b) { flex: none; }
+#app:has(.docked) .last-turn span { font-size: max(13px, 17 * var(--unit)); }
+#app:has(.docked) .last-turn b { margin-left: auto; }
+#app:has(.docked) .score-link { min-height: 30px; padding: 5px 12px; }
+#app:has(.docked) .phase-ship { order: -1; flex-basis: 24%; min-width: 206px; }
+#app:has(.docked) .phase-ship h3 { font-size: var(--desk-text); }
+#app:has(.docked) .ship-lane {
+  grid-template-columns: 0 repeat(var(--spaces), 1fr) 0;
+  background-size: 88% 1px;
+  background-position: center;
+  min-height: calc(16 * var(--unit));
+}
+#app:has(.docked) .ship-lane > :is(:first-child, :last-child) { visibility: hidden; white-space: nowrap; }
+#app:has(.docked) .ship-marker { width: calc(29 * var(--unit)); height: calc(16 * var(--unit)); border-radius: 9px; }
+
+#app:has(> #action-panel):has(.docked) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.table-scroll:has(> .docked) {
+  container-type: size;
+  padding-block: calc(12 * var(--unit));
+}
+.table-scroll:has(> .docked) .table-foot { display: none; }
+.table-grid.duel-table.docked {
+  /* Reserve the same space for the roll, stock and sales in both estates.
+     The map and the reserve share the remaining height (7.63 hex widths). */
+  --table-hex: clamp(36px, min(4.15cqw, (100cqh - 187 * var(--unit) - 24px) / 7.63), 82px);
+  grid-template-columns: minmax(0, 1fr) 29.7% minmax(0, 1fr);
+  grid-template-rows: calc(93 * var(--unit)) minmax(min-content, 1fr) auto auto;
+  flex: 1 0 auto;
+}
+.docked .panel {
+  background: linear-gradient(115deg, #fffdf9, #faf7f1 65%, #fffdf8);
+  border-color: #bea684;
+  border-radius: calc(11 * var(--unit));
+}
+.docked > .market {
+  grid-template-rows: auto 1fr auto;
+  padding-inline: calc(9 * var(--unit));
+}
+.docked .duel-head.seat {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: 1fr auto;
+  align-items: center;
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+  gap: 0 calc(13 * var(--unit));
+  padding: 0 calc(18 * var(--unit)) calc(6 * var(--unit));
+  --roll-size: calc(64 * var(--unit));
+}
+.docked [data-player="0"], .docked .s0 { --seat-color: #922439; }
+.docked [data-player="1"], .docked .s1 { --seat-color: #31594f; }
+.docked .duel-head::before { content: none; }
+.docked .seat-shield {
+  place-self: start;
+  width: calc(45 * var(--unit));
+  height: calc(59 * var(--unit));
+  clip-path: polygon(0 0,100% 0,100% 100%,50% 80%,0 100%);
+  background: linear-gradient(135deg, var(--seat-color), color-mix(in srgb, var(--seat-color) 86%, #fff));
+}
+.docked .seat-shield svg { width: 65%; height: auto; }
+.docked .seat-name { gap: calc(9 * var(--unit)); flex-wrap: wrap; row-gap: 2px; }
+.docked .seat-name h2 { font-size: calc(24 * var(--unit)); letter-spacing: .03em; }
+.docked .seat-status, .docked .seat-name small {
+  font: 650 calc(17 * var(--unit))/1.35 var(--serif);
+  color: var(--seat-color);
+}
+.docked .seat-status { flex-basis: 100%; }
+.docked .seat-name small, .docked [aria-current="true"] .seat-status {
+  flex-basis: auto;
+  padding: 0 6px;
+  border: 1px solid #bd9f81;
+  border-radius: 4px;
+}
+.docked .estate-totals {
+  grid-area: 2 / 1 / 3 / 3;
+  padding-left: calc(12 * var(--unit));
+  gap: calc(14 * var(--unit));
+  color: var(--ink);
+  font-size: var(--desk-text);
+  white-space: nowrap;
+}
+.docked .estate-totals > span:last-child { border-left: 1px solid #ae9274; padding-left: 12px; }
+.docked .estate-totals b { font-size: 1.13em; }
+.docked .turn-dice { grid-area: 1 / 3 / 3 / 4; margin-top: 7px; }
+.docked .seat-score {
+  grid-area: 1 / 4 / 3 / 5;
+  min-width: calc(55 * var(--unit));
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  color: var(--wine);
+  font: 700 calc(19 * var(--unit))/1.2 var(--serif);
+}
+.docked .seat-score b { font: 700 calc(41 * var(--unit))/1 'Times New Roman', serif; color: var(--seat-color); }
+.docked .seat-score:hover b { text-decoration: underline; text-decoration-thickness: 1px; }
+.docked .dice-group { gap: calc(13 * var(--unit)); }
+.docked .die-btn { background: none; padding: 0; border: 0; }
+.docked .turn-dice .die, #action-panel .roll-summary .die {
+  position: relative;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--seat-color) 87%, white), var(--seat-color) 52%, color-mix(in srgb, var(--seat-color) 87%, black));
+  --pip: #fffaf1;
+  width: var(--roll-size);
+  height: var(--roll-size);
+  padding: calc(.16 * var(--roll-size));
+  border-radius: calc(.15 * var(--roll-size));
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #62412e40, 0 3px 4px #492a1840, inset 0 -2px 1px #28090726;
+}
+.docked .turn-dice .die i, #action-panel .roll-summary .die i { width: calc(.128 * var(--roll-size)); height: calc(.128 * var(--roll-size)); }
+.docked .turn-dice .die-state { display: none; }
+.docked .resting-dice .die::after {
+  content: attr(data-face);
+  position: absolute;
+  bottom: 1px;
+  right: 2px;
+  color: white;
+  font: bold calc(17 * var(--unit))/1 var(--sans);
+  text-shadow: 0 1px 2px #282016;
+}
+.docked .die-btn:enabled:hover .die { outline: 2px solid #b88f56; outline-offset: 1px; }
+.docked .chosen .die::before {
+  content: '✓';
+  position: absolute;
+  top: -6px;
+  right: -5px;
+  color: white;
+  background: #ae740f;
+  font: bold calc(17 * var(--unit))/1.28 var(--sans);
+  border-radius: 50%;
+  width: calc(22 * var(--unit));
+  box-shadow: 0 0 0 2px #fffbf1, 0 3px 4px #492a1855;
+}
+.docked .spent .die { opacity: .5; filter: grayscale(.6); }
+.docked .spent:not(.chosen) .die::after {
+  content: '已用';
+  position: absolute;
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+  font: 650 12px/1.5 var(--sans);
+  background: #38241f;
+  color: white;
+  text-align: center;
+}
+
+/* Open spaces retain the tile hue, with a number and a terrain symbol. */
+.docked .estate .map {
+  padding: calc(6 * var(--unit)) 4px;
+  background: radial-gradient(ellipse at center, #f7efe0, #fbf8f2);
+}
+.docked .map::before, .docked .map::after {
+  content: '';
+  z-index: -1;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 43%;
+  height: 20%;
+  background: url('assets/valley.webp') 70% center / cover no-repeat;
+  opacity: .26;
+  filter: grayscale(1) sepia(.3);
+  mix-blend-mode: multiply;
+  mask-image: radial-gradient(ellipse at bottom left, black 15%, transparent 73%);
+}
+.docked .map::after { left: auto; right: 0; transform: scaleX(-1); }
+.docked .map :is(.compass, .map-number) { display: none; }
+.docked .hex:not(.built) .hex-face { background: color-mix(in srgb, var(--field) 90%, #fff7e5); }
+.docked .hex .cell-value { font: 700 clamp(13px, .31 * var(--table-hex), 22px)/1 Georgia, serif; }
+.docked .hexmap .built.hex .hex-face { inset: 2.6px 2.6px 3.4px; }
+.docked .hexmap .hex.built { background: #463124; }
+.docked .hex.last-built::after { font-size: 13px; line-height: 1.5; width: 20px; }
+.docked .estate-stock { background: none; }
+.docked .estate-trays {
+  background: none;
+  grid-template-columns: 1.16fr 1fr;
+  margin-inline: 2%;
+}
+.docked .estate-trays > section { padding: calc(4 * var(--unit)) calc(10 * var(--unit)); }
+.docked .estate-trays h3 { font-size: var(--desk-text); margin-bottom: 3px; }
+.docked .estate-trays h3 small { font-size: .92em; }
+.docked .reserve-spaces { padding-inline: 2%; gap: 4%; }
+.docked .reserve-space .reserve-label, .docked .vacant > span:last-child { display: none; }
+.docked .reserve-space { padding: 0; }
+.docked .reserve-space.vacant { --socket-fill: #eee8dc; }
+.docked .goods-stacks {
+  --goods-size: min(11cqw, var(--table-hex) * .8);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  justify-items: center;
+  min-height: calc(var(--goods-size) + 3px + max(27px, 32 * var(--unit)));
+  gap: 4px;
+}
+.docked .goods-stacks .good-tag { font-size: max(12px, 14 * var(--unit)); gap: 3px 0; }
+.docked .goods-stacks .good-tag b { font-size: 1em; }
+.docked .goods-stacks .sell-stack { padding: 0; border: none; background: transparent; }
+.docked .sell-stack small { font: 500 max(11px, 13 * var(--unit))/1 var(--sans); border: 1px solid #8b976f; padding-inline: 2px; border-radius: 4px; }
+.docked .sell-stack:hover { outline: 2px solid var(--wine); }
+.docked .estate-foot {
+  border-top: 1px solid var(--line);
+  margin-inline: 2%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 2%;
+  font-size: max(12px, 15 * var(--unit));
+  min-height: calc(37 * var(--unit));
+}
+.docked .sold-tray { border: none; background: none; flex: 1; min-width: 0; }
+.docked .sold-empty { padding: 4px 0; }
+.docked .sold-empty::before { content: '已售货物'; color: #284938; font-weight: 700; margin-right: 1.4em; }
+.docked .sold-overview { padding: 3px 0; grid-template-columns: auto 1fr; gap: 1em; }
+.docked .sold-heading small, .docked .sold-link { display: none; }
+.docked .sold-stacks { gap: 4px 9px; }
+.docked .sold-stacks:has(.good-tag:nth-child(5)) { justify-content: space-between; gap: 2px; }
+.docked .sold-stacks .good-tag { grid-template-columns: calc(29 * var(--unit)) auto; gap: 0 4px; }
+.docked .sold-stacks :is(.good-type,.good-tag b) { font-size: max(11px, 13 * var(--unit)); line-height: 1.06; }
+.docked .estate-foot .log-shortcut { display: flex; align-items: center; gap: 3px; color: var(--wine); white-space: nowrap; padding: 4px 0; }
+.docked .log-shortcut:hover { text-decoration: underline; }
+
+/* The six numbered depots and the market use the same pieces as the map. */
+.docked .market .panel-head { min-height: calc(50 * var(--unit)); padding: 2px 6px; }
+.docked .market .panel-head h2 { font-size: calc(25 * var(--unit)); }
+.docked .market .public-tracks { background: none; border: 0; padding: calc(7 * var(--unit)) 2px; }
+.docked .public-tracks h3 { font: 650 var(--desk-text)/1.2 var(--serif); }
+.docked .round-supply li {
+  grid-template-columns: 1fr;
+  border-style: solid;
+  padding: calc(5 * var(--unit)) 0;
+  gap: calc(3 * var(--unit));
+  font-size: max(11px, 14 * var(--unit));
+}
+.docked .round-supply small { font-size: inherit; }
+.docked .round-supply .supply-past small::before { content: none; }
+.docked .round-supply img { width: calc(24 * var(--unit)); height: auto; }
+.docked .market .depots { gap: calc(6 * var(--unit)); background: transparent; }
+.docked .market .depot {
+  padding: calc(6 * var(--unit));
+  border: 1px solid var(--line);
+  border-radius: calc(8 * var(--unit));
+  background: #fffdf985;
+}
+.docked .market .depot-match { border-color: var(--wine); box-shadow: inset 0 0 0 1px var(--wine); background: #fff6f3; }
+.docked .depot-id { font: 700 var(--desk-text)/1.3 var(--serif); }
+.docked .depot-id .die { width: calc(23 * var(--unit)); height: calc(23 * var(--unit)); }
+.docked .depot-status { font-size: max(11px, 14 * var(--unit)); padding: 0 3px; }
+.docked .depot-adjust .depot-status { margin-left: calc(27 * var(--unit)); }
+.docked .market .depot .market-tile .tile { max-width: 100%; }
+.docked .market .depot .market-tile small { font-size: max(11px, 14 * var(--unit)); }
+.docked .market .depot-vacant { width: var(--tile-art-width); max-width: 100%; }
+.docked .market .depot-goods { min-height: 20px; padding-top: 3px; }
+.docked .market .black-market {
+  margin-top: calc(9 * var(--unit));
+  padding: calc(5 * var(--unit)) 3px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #faf7f0, transparent);
+  grid-template-columns: 23% 1fr;
+}
+.docked .black-label {
+  display: flex;
+  justify-content: center;
+  border-right: 1px solid #baa786;
+  padding: 5px;
+  font: 700 calc(20 * var(--unit))/1.4 var(--serif);
+}
+.docked .black-label small { font: 500 max(11px, 14 * var(--unit))/1.35 var(--sans); text-align: center; text-wrap: balance; }
+.docked .market .black-market .depot-tiles { grid-auto-columns: minmax(0, 1fr); }
+.docked .market .black-market .market-tile small { font-size: max(12px, 15 * var(--unit)); }
+
+/* The action bar stays in the last row, outside the scrolling play area. */
+#app:has(.docked) #action-panel {
+  --bar-pad: calc((var(--bar) - 52px) / 5);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: var(--bar);
+  column-gap: calc(22 * var(--unit));
+  padding: var(--bar-pad) calc(15 * var(--unit));
+  margin: 0 max(3px, var(--table-inset) - 9px) 2px;
+  border: 1px solid #ab885d;
+  border-radius: calc(11 * var(--unit));
+  box-shadow: 0 -2px 7px #6339170c;
+  background: linear-gradient(115deg, #fffdf8, #f7f2e9 50%, #fffdf8);
+  scrollbar-gutter: auto;
+}
+#app:has(.docked) #action-step {
+  grid-area: 1 / 1;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  padding: 0;
+  gap: calc(23 * var(--unit));
+  border: 0;
+  align-items: center;
+  align-self: center;
+}
+#app:has(.docked) #action-step .instruction {
+  grid-column: 1;
+  font: 600 var(--desk-text)/1.3 var(--serif);
+}
+#action-panel .roll-summary {
+  --roll-size: calc(48 * var(--unit));
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--unit));
+  padding: 1px 5px;
+  color: var(--seat-color);
+  white-space: nowrap;
+}
+#action-panel .roll-summary:hover span:last-child { text-decoration: underline; }
+#action-panel .roll-summary strong { font: 700 calc(23 * var(--unit))/1.3 var(--serif); }
+#action-panel .roll-summary span:last-child {
+  color: #574632;
+  border-left: 1px solid #ae946f;
+  padding-inline-start: calc(16 * var(--unit));
+}
+#action-panel .roll-summary .die::after { content: none; }
+#app:has(.docked) #action-step .moves {
+  grid-column: 2;
+  gap: calc(19 * var(--unit));
+}
+#app:has(.docked) #action-step .move {
+  min-height: calc(50 * var(--unit));
+  border-color: var(--wine);
+  border-radius: calc(9 * var(--unit));
+  background: #fffdf6;
+  color: var(--wine);
+  font: 700 calc(21 * var(--unit))/1.35 var(--serif);
+  gap: calc(12 * var(--unit));
+  white-space: nowrap;
+}
+#app:has(.docked) #action-step .move .icon { width: calc(28 * var(--unit)); height: auto; color: inherit; }
+#app:has(.docked) #action-step .move:disabled {
+  color: #81796e;
+  background: linear-gradient(#e8e2da,#dcd5cb);
+  border-color: #c2b4a3;
+}
+#app:has(.docked) #action-step .move-reason { display: none; }
+#app:has(.docked) #action-step .move:is(:hover,:focus-visible):enabled,
+#app:has(.docked) #action-step .move[data-cmd="kind:place"]:enabled {
+  background: linear-gradient(120deg,#781c30,#92293e);
+  color: white;
+}
+#app:has(.docked) #action-step .hint,
+#app:has(.docked) #action-panel .undo-round {
+  grid-column: 3;
+  color: #4a3320;
+  font: 650 var(--desk-text)/1.5 var(--serif);
+  padding: 3px;
+  border: 0;
+  margin: 0;
+  background: none;
+  white-space: nowrap;
+}
+#app:has(.docked) #action-step .hint { border-left: 1px solid #b9905c; padding-left: calc(26 * var(--unit)); }
+#app:has(.docked) #action-panel :is(.hint,.undo-round) .icon { width: calc(21 * var(--unit)); height: auto; }
+#app:has(.docked) #action-panel :is(.hint,.undo-round):enabled:hover { color: var(--wine); text-decoration: underline; }
+#app:has(.docked) #action-panel .undo-tools {
+  display: flex;
+  grid-area: 1 / 2;
+  padding-left: calc(15 * var(--unit));
+  border-left: 1px solid var(--line);
+}
+#app:has(.docked) #action-panel [data-cmd="undo-round"] span { display: none; }
+#app:has(.docked) #action-step .table-choice {
+  min-height: 0;
+  padding: 2px calc(10 * var(--unit));
+  border: 0;
+  background: transparent;
+  line-height: 1.35;
+}
+#app:has(.docked) #action-step .ai-feed {
+  justify-content: start;
+  gap: clamp(10px, 1.2vw, 20px);
+  padding-block: 0;
+}
+#app:has(.docked) #action-step .ai-feed [role="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  min-width: 0;
+  max-height: calc(var(--bar) - 2 * var(--bar-pad) - 2px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 1360px) {
+  #app:has(.docked) #action-step .ai-feed .ai-context { display: none; }
+  #app:has(.docked) #action-step .ai-feed small + strong + small { flex-basis: 100%; }
+}
+#app:has(.docked) #action-step .ai-feed strong { font-size: max(16px, 19 * var(--unit)); }
+#app:has(.docked) #action-step .tile { width: calc(46 * var(--unit)); }
+#app:has(.docked) #action-step .confirmation-summary strong { display: inline; margin-right: 14px; }
+#app:has(.docked) #action-step .confirmation-summary p { font-size: max(13px, 15 * var(--unit)); }
+#app:has(.docked) #action-step:has([data-cmd="result"]) { display: flex; justify-content: center; }
+#app:has(.docked) #action-panel > .panel-head { display: none; }
+body:has(#action-panel):has(.docked) #toast { bottom: calc(var(--bar) + 12px); }
+@media (max-width: 1280px) {
+  .docked .duel-head.seat { gap: 2px 8px; padding-inline: 10px; }
+  .docked .estate-totals { padding-left: 0; gap: 9px; }
+  .docked .seat-status, .docked .seat-name small { font-size: 12px; }
+  .docked .dice-group { gap: 7px; }
+  .docked .market .depot-id { gap: 2px; }
+  .docked .market .depot { padding: 4px; }
+}
+@media (max-width: 1200px) {
+  .docked .duel-head.seat { --roll-size: 42px; column-gap: 6px; }
+  .docked .estate-totals { font-size: 12px; gap: 6px; }
+  .docked .estate-totals > span:last-child { padding-left: 6px; }
+  .docked .seat-name h2 { font-size: 16px; }
+  .docked .market .depot .market-tile small { font-size: 10px; }
+  .docked .sell-stack small { font-size: 10px; padding-inline: 1px; }
+  .docked .estate-trays > section { padding-inline: 4px; }
+  .docked .estate-trays h3 { gap: 3px; }
+  .docked .goods-stacks .good-tag, .docked .goods-stacks .good-tag b { font-size: 11px; }
+  #app:has(.docked) #action-step .moves { gap: 8px; }
+  #app:has(.docked) #action-step .move { gap: 5px; }
+  #app:has(.docked) #action-step { gap: 12px; }
+}

@@ -5,6 +5,8 @@ import { build } from '../scripts/build.mjs'
 import { castleOpening, duelPresets, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
 import { decisionHints, depotTileActions } from '../web/decision.js'
 import { art, market } from '../web/view.js'
+import { scoreDetail, scoreSheet } from '../web/score.js'
+import { outcome } from '../web/preview.js'
 import { existsSync } from 'node:fs'
 
 const bin = build()
@@ -36,6 +38,59 @@ function twoPlayerSnapshot(seed, history = []) {
   assert.equal(status, 0)
   return data
 }
+for (const [variant, config, seed] of [['base', [0], 7], ['expanded', [2, 7, 1, 1, -1, -1], 2]])
+test(`Action receipts and knowledge subtotals reconcile through a full ${variant} game`, () => {
+  const history = []
+  let state
+  do {
+    const result = call(2, history, config, 1, 2, seed)
+    assert.equal(result.status, 0)
+    state = result.data
+    history.push(state.choice)
+    for (const [id, player] of state.players.entries()) {
+      const earned = state.log.reduce((sum, entry) => sum + (entry[0] === id ? entry[3] : 0), 0)
+      assert.equal(earned + player.finalPoints.reduce((sum, value) => sum + value, 0), player.score)
+      assert.equal(player.knowledgeScores.reduce((sum, value) => sum + value, 0), player.projectedPoints[3])
+    }
+  } while (!state.finished && history.length < 400)
+  assert.ok(state.finished)
+  const html = scoreSheet(state, { count: 2, humans: 1 })
+  assert.match(html, /知识逐块计分/)
+  assert.doesNotMatch(html, /NaN|undefined/)
+  for (const [id, player] of state.players.entries()) {
+    assert.deepEqual(player.projectedPoints, player.finalPoints)
+    for (const tile of player.estate.filter(tile => tile?.color === 5 && tile.kind >= 15)) {
+      const shown = html.includes(`${tile.desc}</span><b>+${player.knowledgeScores[tile.kind]} 分`)
+      assert.equal(shown, ![27, 28].includes(tile.kind))
+    }
+    assert.ok(html.includes(`data-result-seat="${id}">${player.score}</td>`))
+  }
+})
+
+test('White castle and crane previews match their playable rewards and receipts', () => {
+  // Replays of selling a good, buying the special building, and placing it on cell 12.
+  for (const [seed, history, label] of [[15, [6, 10, 6], '使用白骰额外行动'], [35, [14, 5, 2], '选择一种建筑效果']]) {
+    const replay = moves => call(0, moves, [2, 7, 1, 1, -1, -1], 1, 2, seed).data
+    const before = replay(history.slice(0, -1))
+    const move = before.actions[history.at(-1)]
+    assert.ok(outcome(before, move).includes(label))
+    const placed = replay(history)
+    assert.equal(placed.effect, move.preview.effect)
+    if (placed.effect === 8) {
+      assert.equal(placed.white, 3)
+      const costs = placed.placementSites.flatMap((site, index) =>
+        site && placed.boards[0][index][2] === 6 ? [site.whiteWorkers] : [])
+      assert.deepEqual(costs, [3])
+    } else {
+      const copy = placed.actions.findIndex(action => action.kind === 'copy' && action.tile === 8)
+      assert.equal(placed.actions[copy].preview.score, 4)
+      const after = replay([...history, copy])
+      assert.equal(scoreDetail(after, after.log.at(-1)), '瞭望塔 +4')
+      assert.match(scoreSheet(after, { humans: 1, count: 2 }), /瞭望塔 \+4/)
+    }
+  }
+})
+
 test('Duel versions accept a shared simulation cap and reject unknown versions', () => {
   const input = '2 135 1 2 0 0\n'
   const search = (...args) => {
@@ -481,7 +536,33 @@ test('Clicking a warehouse and then its destination spends the two selected dice
   assert.deepEqual(built.players[0].storage, [])
   assert.deepEqual(built.players[0].used, [1, 1])
   assert.equal(built.effect, 2)
+  const preview = held.actions[place].preview
+  assert.equal(preview.effect, built.effect)
+  assert.equal(preview.score, built.players[0].score)
+  assert.equal(preview.area, 1)
+  assert.equal(preview.phase, 10)
+  assert.equal(preview.hasBonus, 1)
   assert.ok(built.actions.some((a) => a.kind === 'sell' && a.die === -1))
+})
+
+test('Acquisition previews use only the new tile and remaining dice and workers', () => {
+  for (const [seed, history] of [
+    [5, []], [8, []], [2, [5, 1]], [317, [3, 5, 12, 14, 2]],
+    [317, [3, 5, 12, 14, 2, 0, 14, 13, 13, 0, 0, 36, 11, 11]],
+  ]) {
+    const state = twoPlayerSnapshot(seed, history)
+    const player = state.players[state.active]
+    for (const [index, action] of state.actions.entries()) {
+      if (!['take', 'buy'].includes(action.kind)) continue
+      const next = twoPlayerSnapshot(seed, [...history, index])
+      const slot = action.discard < 0 ? player.storage.length : action.discard
+      const sameTurn = next.active === state.active && next.round === state.round && next.phase === state.phase
+      const expected = sameTurn ? next.actions
+        .filter(move => move.kind === 'place' && move.tile === slot)
+        .map(({ die, cell, workers }) => ({ die, cell, workers })) : []
+      assert.deepEqual(action.preview.builds, expected)
+    }
+  }
 })
 
 test('A full reserve offers every replacement slot and limits building highlights to the selected tile', () => {

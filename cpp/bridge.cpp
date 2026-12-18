@@ -58,25 +58,116 @@ void player(ostream& o, const Player& p) {
     o << ",\"bonuses\":"; numbers(o,p.bonuses);
     o << ",\"estate\":"; array(o,p.estate,[&](const auto& t){ if(t) tile(o,*t); else o << "null"; });
     o << ",\"storage\":"; array(o,p.storage,[&](const Tile& t){ tile(o,t); });
-    auto f = p.finalPoints;
-    o << ",\"finalPoints\": [" << f.goods << ',' << f.silver << ',' << f.workers << ',' << f.knowledge << "]}";
+    KnowledgeScores scores;
+    const auto projected = endPoints(p, &scores);
+    const auto totals = [&](const FinalPoints& points) {
+        o << '[' << points.goods << ',' << points.silver << ',' << points.workers << ',' << points.knowledge << ']';
+    };
+    o << ",\"finalPoints\":"; totals(p.finalPoints);
+    o << ",\"projectedPoints\":"; totals(projected);
+    o << ",\"knowledgeScores\":"; numbers(o, scores);
+    o << '}';
 }
 constexpr const char* kinds[] = {"take","place","sell","workers","buy","collect","skip","end","hire","copy"};
+void preview(ostream& out, const PublicState& state, const Action& move) {
+    if (move.kind == Kind::End || move.kind == Kind::Skip || move.kind == Kind::Collect) return;
+    PublicState next = state;
+    const auto points = applyActionEffects(next, move);
+    const auto& before = state.players[state.active];
+    const auto& after = next.players[state.active];
+    out << ",\"preview\":{";
+    if (move.kind == Kind::Take || move.kind == Kind::Buy) {
+        const int slot = move.discard >= 0 ? move.discard : static_cast<int>(before.storage.size());
+        auto builds = legalActions(next);
+        builds.erase(std::remove_if(builds.begin(), builds.end(), [&](const Action& option) {
+            return option.kind != Kind::Place || option.tile != slot;
+        }), builds.end());
+        out << "\"builds\":";
+        array(out, builds, [&](const Action& build) {
+            out << "{\"die\":" << build.die << ",\"cell\":" << build.cell << ",\"workers\":" << build.workers << '}';
+        });
+    } else {
+        out << "\"score\":" << after.score - before.score
+            << ",\"silver\":" << after.silver - before.silver
+            << ",\"workers\":" << after.workers - before.workers + move.workers;
+        if (move.kind == Kind::Place) {
+            out << ",\"area\":" << points.region - points.phaseBonus
+                << ",\"phase\":" << points.phaseBonus << ",\"color\":" << points.colorBonus
+                << ",\"effect\":" << int(next.effect);
+            if (next.effect != Effect::None) {
+                const auto choices = legalActions(next);
+                out << ",\"hasBonus\":" << std::any_of(choices.begin(), choices.end(), [](const Action& option) {
+                    return option.kind != Kind::Skip && (option.kind != Kind::Collect || option.mask);
+                });
+            }
+        }
+    }
+    out << '}';
+}
+void placementSites(ostream& out, const PublicState& state) {
+    const auto& player = state.players[state.active];
+    PlacementIndex sites(boardIndex(player.map));
+    for (int cell = 0; cell < 37; ++cell)
+        if (player.estate[cell]) sites.add(cell, *player.estate[cell]);
+    out << ",\"placementSites\":[";
+    for (int cell = 0; cell < 37; ++cell) {
+        if (cell) out << ',';
+        if (!(sites.open & cellBit(cell))) {
+            out << "null";
+            continue;
+        }
+        out << "{\"workers\":[" << placementWorkerCost(player, 0, cell) << ','
+            << placementWorkerCost(player, 1, cell) << "],\"allowed\":";
+        array(out, player.storage, [&](const Tile& piece) {
+            out << bool(sites.allowed(player, piece) & cellBit(cell));
+        });
+        if (state.effect == Effect::WhiteCastle)
+            out << ",\"whiteWorkers\":" << placementRollCost(player, state.whiteDie, cell);
+        out << '}';
+    }
+    out << ']';
+}
 void action(ostream& o, const State& s, const Action& a) {
     o << "{\"kind\":\"" << kinds[int(a.kind)] << "\",\"die\":" << a.die << ",\"depot\":" << a.depot
       << ",\"tile\":" << a.tile << ",\"cell\":" << a.cell << ",\"good\":" << a.good << ",\"workers\":" << a.workers
       << ",\"discard\":" << a.discard << ",\"depot2\":" << a.depot2 << ",\"mask\":" << a.mask << ",\"label\":";
     quoted(o,actionLabel(s,a));
+    preview(o, s, a);
     o << '}';
 }
-struct Entry { int seat, phase, round, gain; string label; };
+struct Entry {
+    int seat, phase, round;
+    string label;
+    Action move;
+    ActionReport report{};
+    int slot = -1;
+    int face = 0, quantity = 0;
+    std::optional<Tile> piece{};
+};
 void play(State& s, const std::vector<Action>& choices, int index, std::vector<Entry>& log) {
     if(index<0 || static_cast<size_t>(index)>=choices.size()) throw std::runtime_error("行动编号无效，存档可能不兼容。");
-    Entry e{s.active,s.phase,s.round,0,actionLabel(s,choices[index])};
-    int before=s.players[e.seat].score;
-    apply(s,choices[index]);
-    e.gain=s.players[e.seat].score-before;
-    log.push_back(e);
+    const auto& move = choices[index];
+    Entry entry{s.active, s.phase, s.round, actionLabel(s, move), move};
+    const auto& actor = s.players[s.active];
+    if (move.die >= 0) entry.face = actor.dice[move.die];
+    if (move.kind == Kind::Sell) entry.quantity = actor.goods[move.good];
+    if (move.kind == Kind::Place) entry.piece = actor.storage[move.tile];
+    if (move.kind == Kind::Take || move.kind == Kind::Buy) {
+        entry.slot = move.discard >= 0 ? move.discard : static_cast<int>(actor.storage.size());
+        entry.piece = s.depots[move.depot][move.tile];
+    }
+    if (move.kind == Kind::Collect) {
+        const auto loaded = [&](int depot) {
+            if (depot < 0) return false;
+            for (int good = 0; good < 6; ++good)
+                if ((move.mask & (1 << good)) && s.depotGoods[depot][good]) return true;
+            return false;
+        };
+        if (!loaded(move.depot)) entry.move.depot = -1;
+        if (!loaded(move.depot2)) entry.move.depot2 = -1;
+    }
+    apply(s, move, &entry.report);
+    log.push_back(entry);
 }
 void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int choice,
               const RootTrialStats* stats, long long elapsedUs, int catalogSize) {
@@ -108,8 +199,27 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
     o << ",\"players\":"; array(o,s.players,[&](const Player& p){ player(o,p); });
     o << ",\"depots\":"; array(o,s.depots,[&](const auto& d){ array(o,d,[&](const Tile& t){tile(o,t);}); });
     o << ",\"depotGoods\":"; array(o,s.depotGoods,[&](const auto& g){ numbers(o,g); });
+    placementSites(o, s);
     o << ",\"actions\":"; array(o,legalActions(s),[&](const Action& a){ action(o,s,a); });
-    o << ",\"log\":"; array(o,log,[&](const Entry& e){ o << '[' << e.seat << ',' << e.phase << ',' << e.round << ',' << e.gain << ','; quoted(o,e.label); o << ']'; });
+    o << ",\"log\":"; array(o, log, [&](const Entry& entry) {
+        const auto& move = entry.move;
+        const auto& report = entry.report;
+        const auto& points = report.points;
+        o << '[' << entry.seat << ',' << entry.phase << ',' << entry.round << ',' << report.score << ',';
+        quoted(o, entry.label);
+        o << ",{\"kind\":\"" << kinds[int(move.kind)] << "\",\"cell\":" << move.cell << ",\"slot\":" << entry.slot
+          << ",\"depot\":" << move.depot << ",\"depot2\":" << move.depot2 << ",\"area\":" << points.region - points.phaseBonus
+          << ",\"phase\":" << points.phaseBonus << ",\"color\":" << points.colorBonus << ",\"silver\":" << report.silver
+          << ",\"workers\":" << report.workers << ",\"ships\":" << report.ships
+          << ",\"die\":" << move.die << ",\"face\":" << entry.face << ",\"cost\":" << move.workers;
+        if (entry.quantity)
+            o << ",\"good\":" << move.good << ",\"quantity\":" << entry.quantity;
+        if (entry.piece) {
+            o << ",\"piece\":";
+            tile(o, *entry.piece);
+        }
+        o << "}]";
+    });
     if (stats) {
         o << ",\"searchStats\":{\"elapsedUs\":" << elapsedUs << ",\"simulations\":" << stats->simulations
           << ",\"treeActions\":" << stats->treeActions << ",\"maxTreeDepth\":" << stats->maxTreeDepth

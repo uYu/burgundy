@@ -1145,16 +1145,22 @@ void expansionRules() {
     check(w.workers == 0 && !w.used[1] && white.whiteDie == 1 && white.effect == Effect::None,
           "White action spent a natural die or altered white die");
     w.knowledge[29] = true;
-    check(endPoints(w).knowledge == 4, "White castle score");
+    KnowledgeScores detail{};
+    check(endPoints(w, &detail).knowledge == 4 && detail[29] == 4, "White castle score and subtotal");
 
     State crane = newGame(2, 77, {}, {}, NewTiles);
     auto& c = crane.players[crane.active];
     place(crane, {Color::Building, Crane}, 11);
     check(crane.effect == Effect::Crane && legalActions(crane).size() == 9, "Crane must offer eight effects and skip");
     checkCandidateOrder(crane, legalActions(crane));
+    State tower = crane;
+    ActionReport receipt;
+    apply(tower, requireAction(tower, [](Action a){return a.kind == Kind::Copy && a.tile == Watchtower;}), &receipt);
+    check(receipt.score == 4 && receipt.points.region == 0, "Copied watchtower must have its own action score");
     apply(crane, requireAction(crane, [](Action a){return a.kind == Kind::Copy && a.tile == Bank;}));
     c.knowledge[16] = c.knowledge[17] = true;
-    check(c.silver == 3 && endPoints(c).knowledge == 4, "Crane copy and one final scoring choice");
+    check(c.silver == 3 && endPoints(c, &detail).knowledge == 4 && detail[16] == 4 &&
+          detail[17] == 0 && detail[29] == 0, "Crane copy and one final scoring choice");
     c.knowledge[28] = true;
     for (int i = 0; i < 2; ++i)
         apply(crane, requireAction(crane, [](Action a){return a.kind == Kind::Hire;}));
@@ -1164,6 +1170,17 @@ void expansionRules() {
     check(trackOrder(crane).front() != crane.active && crane.order.front() == crane.active, "Bridge timing");
     ++c.ships;
     check(trackOrder(crane).front() == crane.active, "Bridge must only win ties");
+
+    State hiring = newGame(2, 77, {}, {}, NewTiles);
+    auto& payer = hiring.players[hiring.active];
+    payer.knowledge[28] = true;
+    payer.used[0] = true;
+    apply(hiring, requireAction(hiring, [](Action a){ return a.kind == Kind::Workers && a.die == 1; }), &receipt);
+    check(hiring.turnIndex == 0 && receipt.workers == 2 && receipt.silver == 0,
+          "Keep hiring available after spending the last personal die");
+    apply(hiring, requireAction(hiring, [](Action a){ return a.kind == Kind::Hire; }), &receipt);
+    check(hiring.turnIndex == 1 && receipt.workers == 2 && receipt.silver == -1,
+          "Hiring receipt must record only the exchange before the turn changes");
 
     State chain = newGame(2, 126, {}, {}, NewTiles | WhiteCastles);
     auto& builder = chain.players[chain.active];

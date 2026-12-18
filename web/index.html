@@ -16,6 +16,11 @@
     <link rel="stylesheet" href="piece-motion.css" />
     <link rel="stylesheet" href="resource-motion.css" />
     <link rel="stylesheet" href="action-panel.css" />
+    <link rel="stylesheet" href="table-details.css" />
+    <link rel="stylesheet" href="board-side.css" />
+    <link rel="stylesheet" href="duel.css" />
+    <link rel="stylesheet" href="opponent.css" />
+    <link rel="stylesheet" href="opening.css" />
     <script type="module" src="app.js"></script>
   </head>
   <body>
@@ -28,7 +33,8 @@
         <nav aria-label="棋桌导航">
           <button data-cmd="table" class="nav-current" aria-current="page">对局棋桌</button
           ><button data-cmd="history">行动记录</button
-          ><button data-cmd="rules">规则手册</button>
+          ><button data-cmd="rules">规则手册</button
+          ><button data-cmd="settings">操作设置</button>
         </nav>
         <button class="new-game" data-cmd="new">
           <span aria-hidden="true">＋</span> 新对局
@@ -43,6 +49,7 @@
       <div>
         <strong></strong><small>建造效果</small>
         <p></p>
+        <div class="forecast-note"></div>
       </div>
     </div>
     <dialog id="dialog" aria-labelledby="dialog-title">

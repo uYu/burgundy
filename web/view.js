@@ -1,5 +1,6 @@
 import { decisionHints, depotTileActions, loadsFrom } from './decision.js'
 import { icon } from './icons.js'
+import { noPlacementReason, outcome, placementReason } from './preview.js'
 export const phases = ['A', 'B', 'C', 'D', 'E']
 const ord = ['一', '二', '三', '四', '五', '六']
 export const colors = ['城堡', '河流', '矿山', '牧场', '城镇', '知识']
@@ -66,24 +67,62 @@ export const die = (v, cls = '') =>
   ).join('') +
   '</span>'
 const total = (a) => a.reduce((x, y) => x + y, 0)
-function goodTag(i, n) {
+function goodTag(i, n, compact = false) {
   const face = i + 1
   const label = `${face} 号货物，共 ${n} 枚`
   return `<span class="good-tag" data-good="${i}" role="img" aria-label="${label}" title="${label}">
     <img class="good-face" src="assets/goods/${face}.webp" width="96" height="96" alt="">
-    <span class="good-type" aria-hidden="true">${face}号</span><b aria-hidden="true">×${n}</b>
+    ${compact ? '' : `<span class="good-type" aria-hidden="true">${face}号</span>`}<b aria-hidden="true">×${n}</b>
   </span>`
 }
-export function hero(s, g) {
-  const stage = s.finished ? '公国终局' : '第' + ord[s.phase - 1] + '阶段'
-  const progress = phases.map((phase, i) =>
-    `<li${i + 1 === s.phase ? ' aria-current="step"' : ''}>${phase}</li>`).join('')
+export const roundNumber = (phase, round) => (phase - 1) * 5 + round
+export function recordedTurns(state, game, onlySeat) {
+  const turns = []
+  const home = state.active < game.humans ? state.active : 0
+  for (const [index, entry] of (state.log ?? []).entries()) {
+    const [id, phase, round, score] = entry
+    if (onlySeat === undefined ? id === home : id !== onlySeat) continue
+    const previous = turns.at(-1)
+    if (!previous || previous.id !== id || previous.phase !== phase || previous.round !== round)
+      turns.push({ id, phase, round, moves: [], gain: 0 })
+    turns.at(-1).moves.push({ entry, step: index + 1 })
+    turns.at(-1).gain += score
+  }
+  return turns.reverse()
+}
+export function moveSummary(entry, compact = false) {
+  const [, , , score, label, info] = entry
+  const summary = label.split(' · 骰')[0].replace(/（地块 (\d+) · \d+ 点）/, '（$1格）')
+    .replace(/（(\d+) 号仓）/, '（$1仓）')
+    .replace(/出售 (\d+) 号货物 ×/, '卖出$1号×')
+  const effects = [['银币', info?.kind !== 'buy' && info?.kind !== 'workers' && info?.silver],
+    ['工人', info?.kind !== 'workers' && info?.workers], ['船轨', info?.ships], ['分', !compact && score]]
+    .filter(([, amount]) => amount).map(([name, amount]) => `${amount > 0 ? '+' : ''}${amount}${name}`)
+  return escape([summary, ...effects].join(' '))
+}
+export function moveBadge(info) {
+  if (info?.face) return die(info.face, 'mini')
+  return `<span class="move-origin">${({ buy: '购买', collect: '装船', end: '结束', skip: '放弃', hire: '换工', copy: '复制' })[info?.kind] || '奖励'}</span>`
+}
+export function moveImage(info) {
+  if (info?.piece) return `<span class="tile">${art(info.piece)}</span>`
+  if (info?.quantity) return `<img class="sold-face" src="assets/goods/${info.good + 1}.webp" alt="">`
+  return ''
+}
+export function hero(s, g, latest = recordedTurns(s, g)[0], statusLog = '') {
   const order = s.order.map(id => seatName(id, g)).join(' → ')
+  const actions = latest?.moves.filter(({ entry }) => entry[5]?.kind !== 'end')
+  const recent = latest && (actions.length ? actions : latest.moves)
+  const summary = recent?.map(({ entry }) => moveSummary(entry, true)).join(' → ')
   return `<section class="phase-strip" aria-label="对局状态">
-    <h1>${stage}</h1><span>第 <b>${s.round}</b> / 5 轮</span>
-    <span class="phase-order">${g.count} 人对局 · 本轮顺序　${order}</span>
+    <button class="round-badge" data-cmd="supply" title="本轮顺序 · ${order}"><strong>第 ${roundNumber(s.phase, s.round)} 轮<small> / 25</small></strong>
+      <span>${phases[s.phase-1]} 阶段 · ${s.round}/5 轮</span></button>
+    ${statusLog || (latest ? `<button class="last-turn" data-cmd="opponents" title="${summary}">
+      <strong>${seatName(latest.id, g)} · 第 ${roundNumber(latest.phase, latest.round)} 轮${latest.gain ? `　+${latest.gain} 分` : ''}</strong>
+      <span>${summary}</span><b>回看 ${icon('arrow', 13)}</b></button>`
+      : `<span class="phase-order">本轮顺序　${order}</span>`)}
     ${g.count === 2 ? shipTrack(s, g, true) : ''}
-    <ol aria-label="阶段进度">${progress}</ol></section>`
+    <button class="score-link" data-cmd="scores">${icon('crown', 17)}${s.finished ? '终局计分' : '分数明细'}</button></section>`
 }
 export function terrainLegend() {
   return '<div class="legend" aria-label="领地地形">' + colors.map((name, i) =>
@@ -159,13 +198,11 @@ export function board(
     adjust: '可花工人调点建造',
   }
   const keys = [
-    ['match', '同骰点'],
+    ['match', '仅同点'],
     ['ready', '可直接建造'],
     ['adjust', '调点所需工人数'],
   ].filter(([tone]) =>
-    cells.some((hint) =>
-      tone === 'match' ? hint.sameFace : hint.tone === tone,
-    ),
+    cells.some(hint => hint.tone === tone),
   )
   const help = !paired && keys.length
     ? '<div class="board-decision-key" aria-label="本次行动的落点提示">' +
@@ -192,15 +229,26 @@ export function board(
         acting && placement?.cell === i ? p.storage[placement.tile] : null
       const hint = cells[i]
       const hoverTile = !placement && hint.workers !== null ? selectedTile : null
-      const action =
+      let action =
         hint.tone === 'adjust'
           ? '花费 ' + hint.workers + ' 名工人可建造'
           : descriptions[hint.tone]
+      let feedback = ''
+      if (acting && !t && hint.workers !== null) {
+        const choices = s.actions.filter(move => move.kind === 'place' && move.cell === i &&
+          (move.die < 0 || move.die === activeDie) && (!selectedTile || move.tile === selectedStorage))
+        feedback = choices.map(move => {
+          const cost = move.workers ? `耗 ${move.workers} 工人` : '免工'
+          return [p.storage[move.tile]?.name, cost, outcome(s, move)].filter(Boolean).join(' · ')
+        }).join('\n')
+      } else if (selectedTile && !t && (selectedTile.color === c || selectedTile.color === 6)) {
+        action = placementReason(s, activeDie, selectedStorage, i)
+      }
       const title = [
         preview
           ? `待确认建造「${preview.name}」`
           : t
-            ? t.name
+            ? '已建 · ' + t.name
             : colors[c] + '空地',
         d + ' 点',
         '第 ' + (i + 1) + ' 格',
@@ -227,7 +275,8 @@ export function board(
         `data-cell="${i}" data-cmd="${paired && !acting ? 'inspect-cell:' + seat : 'cell'}:` +
         i +
         '" ' +
-        tileHelp(readOnly ? null : t, title) +
+        (feedback ? `aria-label="${escape(title)}" data-tile-name="第 ${i + 1} 格" data-build aria-description="${escape(feedback)}"`
+          : tileHelp(readOnly ? null : t, title)) +
         ' class="' +
         cls.join(' ') +
         '" style="left:' +
@@ -272,6 +321,53 @@ export function board(
     help
   )
 }
+function recentTurn(state, game, view) {
+  const latest = recordedTurns(state, game, view)[0]
+  if (!latest) return '<div class="estate-no-moves">尚未行动</div>'
+  const moves = latest.moves.filter(({ entry }) => entry[5]?.kind !== 'end')
+  const visible = moves.length ? moves : latest.moves
+  const rows = visible.slice(-2).map(({ entry, step }) =>
+    `<button class="estate-move" data-cmd="replay:${step}" title="${escape(entry[4])}">
+      ${moveBadge(entry[5])}${moveImage(entry[5])}<span>${moveSummary(entry, true)}</span>
+      ${entry[3] ? `<b>+${entry[3]} 分</b>` : ''}</button>`).join('')
+  return `<section class="estate-history" aria-label="最近行动">
+    <button class="estate-log-link" data-cmd="player-log:${view}"><strong>第 ${roundNumber(latest.phase, latest.round)} 轮</strong>
+    <span>${moves.length > 2 ? `全部 ${moves.length} 步` : '看历史'} ${icon('arrow', 12)}</span></button>
+    <div>${rows}</div></section>`
+}
+function duelHeader(s, g, view, title, num, selected, human, dock) {
+  const player = s.players[view]
+  const current = view === s.active && !s.finished
+  const ai = view >= g.humans
+  const status = s.finished ? '对局结束' : current ? (human ? '你的回合' : '正在行动')
+    : player.used.every(Boolean) ? '本轮已行动' : '等待行动'
+  const roll = current
+    ? rollButtons(dock.before, selected, human, dock.busy, dock.playback)
+    : `<div class="dice-group resting-dice" role="group" aria-label="${title}的骰子">
+       ${player.dice.map((face, i) => `<span class="die-btn${player.used[i] ? ' spent' : ''}"
+         aria-label="${face} 点，${player.used[i] ? '已用' : '未用'}">${die(face)}</span>`).join('')}</div>`
+  return `<header class="duel-head seat" data-player="${view}"${current ? ' aria-current="true"' : ''}>
+    <span class="seat-shield s${view}">${icon(shields[view], 25)}</span>
+    <div class="seat-name"><h2>${title}</h2>${ai ? '<small>AI</small>' : ''}<span class="seat-status">${status}</span></div>
+    <div class="estate-totals" aria-label="领地资源">
+      <span class="workforce">${icon('workers', 16)}工人 <b>${player.workers}</b></span>
+      <span class="treasury">${icon('silver', 16)}银币 <b>${player.silver}</b></span>
+      <span>已建 ${num}/37</span>
+    </div>
+    <div class="turn-dice">${roll}</div>
+    <button class="seat-score" data-cmd="scores" title="查看分数明细">得分 <b>${player.score}</b></button>
+  </header>`
+}
+function soldTray(player, view) {
+  const stacks = player.sold.map((count, good) => count ? goodTag(good, count) : '').join('')
+  if (!stacks) return '<section class="sold-tray sold-empty" aria-label="已售货物">暂无已售货物</section>'
+  return `<section class="sold-tray" aria-label="已售货物">
+    <button class="sold-overview" data-cmd="sales:${view}">
+      <span class="sold-heading"><strong>已售货物</strong><small>${total(player.sold)} 枚 · ${player.sold.filter(Boolean).length} 种</small></span>
+      <span class="sold-stacks">${stacks}</span>
+      <span class="sold-link">明细 ${icon('arrow', 12)}</span>
+    </button></section>`
+}
 export function estate(
   s,
   g,
@@ -281,10 +377,12 @@ export function estate(
   selectedStorage = -1,
   reserveTargets = [],
   placement = null,
+  { controls = '', dock = null, journal = '', spotlight = false, banner = '' } = {},
 ) {
   const p = s.players[view],
     num = p.estate.filter(Boolean).length
   const paired = g.count === 2
+  const beside = !!controls
   const suffix = paired ? '-' + view : ''
   const acting = human && view === s.active && !s.finished
   const held = Array.from({ length: 3 }, (_, i) => {
@@ -296,7 +394,7 @@ export function estate(
       ? `aria-pressed="${selected}" aria-controls="estate-map${suffix}"`
       : ''
     const target = acting && reserveTargets.includes(i)
-    return `<button class="reserve-space stored${target ? ' available-slot' : ''}" data-slot="${i}" data-cmd="${paired && !acting ? 'inspect-storage:' + view : 'storage'}:${i}" ${tileHelp(t, t.name)} ${toggle}>
+    return `<button class="reserve-space stored${target ? ' available-slot' : ''}" draggable="${acting}" data-slot="${i}" data-cmd="${paired && !acting ? 'inspect-storage:' + view : 'storage'}:${i}" ${tileHelp(t, t.name)} ${toggle}>
       <span class="reserve-socket"><span class="tile">${art(t)}</span></span>
       <span class="reserve-label">${selected ? icon('check', 12) : ''}${escape(t.name)}</span></button>`
   }).join('')
@@ -309,19 +407,19 @@ export function estate(
       ? ''
       : `<button class="return-estate" data-cmd="seat:${home}">${icon('arrow', 13)}返回${homeName === '你' ? '我' : homeName}的领地</button>`
   const meta = `<div class="estate-meta">${back}<span class="quiet">已建 <strong>${num}</strong> / 37</span></div>`
-  const last = paired && s.log.findLast(([id]) => id === view)
   const current = view === s.active && !s.finished
-  const header = paired ? `<header class="duel-head seat" data-player="${view}"${current ? ' aria-current="true"' : ''}>
+  const header = dock ? duelHeader(s, g, view, title, num, activeDie, human, dock)
+    : paired ? `<header class="duel-head seat" data-player="${view}"${current ? ' aria-current="true"' : ''}>
     <span class="seat-shield s${view}">${icon(shields[view], 20)}</span>
     <div class="seat-name"><h2>${title}</h2><small>${view < g.humans ? '玩家' : 'AI'}</small></div>
-    <span class="seat-dice" title="本轮骰子">${playerDice(p)}</span>
+    ${beside ? '' : `<span class="seat-dice" title="本轮骰子">${playerDice(p)}</span>`}
     <div class="estate-completion"><span>已建 ${num}/37</span><progress aria-label="已建地块" max="37" value="${num}"></progress></div>
     <div class="estate-totals" aria-label="领地资源">
       <span class="workforce">${icon('workers', 15)}工人 <b>${p.workers}</b></span>
       <span class="treasury">${icon('silver', 15)}银币 <b>${p.silver}</b></span>
-      <span class="seat-score">得分 <b>${p.score}</b></span>
+      <button class="seat-score" data-cmd="scores" title="查看分数明细">得分 <b>${p.score}</b></button>
     </div>
-    </header><div class="estate-last-action">${last ? '上一步 · ' + escape(last[4]) : '尚未行动'}</div>` : panelHeading('castle', title, meta)
+    </header>` : panelHeading('castle', title, meta)
   const goodsOnHand = p.goods
     .map((count, good) => {
       if (!count) return ''
@@ -340,10 +438,18 @@ export function estate(
       ${token}<small>${note}</small></button>`
     })
     .join('')
-  const sold = p.sold.map((count, i) => count ? goodTag(i, count) : '').join('')
-  return `<section id="estate-panel${suffix}" data-view-seat="${view}" class="panel estate" tabindex="-1" aria-label="${title}">
-    ${header}
+  const activity = dock ? '' : beside
+    ? `<aside class="estate-side" aria-label="${owner}的骰子和行动">
+        ${controls}${journal || recentTurn(s, g, view)}
+      </aside>`
+    : `<div class="estate-activity">${journal || recentTurn(s, g, view)}${soldTray(p, view)}</div>`
+  const foot = dock ? `<div class="estate-foot">${soldTray(p, view)}
+    <button class="log-shortcut" data-cmd="player-log:${view}" title="查看${owner}的行动记录">${icon('history', 15)}记录</button></div>`
+    : beside ? soldTray(p, view) : ''
+  return `<section id="estate-panel${suffix}" data-view-seat="${view}" class="panel estate${spotlight ? ' rival-active' : ''}" tabindex="-1" aria-label="${title}">
+    ${paired || beside ? header + activity : `<div>${header}${activity}</div>`}
     <div class="estate-board">
+      ${banner}
       ${paired ? '' : terrainLegend()}
       ${board(s, view, activeDie, human, false, selectedStorage, placement, paired)}
     </div>
@@ -356,9 +462,7 @@ export function estate(
         <h3>${icon('box', 17)}持有货物</h3>
         <div class="goods-stacks">${goodsOnHand || '<span class="no-goods">暂无货物</span>'}</div>
       </section>
-      <section class="sold-tray${sold ? '' : ' sold-empty'}" aria-label="已售货物">${sold ? `<h3 class="trade-totals">${icon('sell', 16)}已售货物 <small>${total(p.sold)} 枚 · ${p.sold.filter(n => n > 0).length} 种</small></h3>
-        <div class="sold-stacks">${sold}</div>` : '暂无已售货物'}</section>
-    </div></div></section>`
+    </div></div>${foot}</section>`
 }
 export const actionNames = {
   take: '拿取地块',
@@ -410,6 +514,7 @@ export function placementPicker(s, selected, slot = -1) {
     } else {
       title = s.effect ? '当前奖励无法建造这块地块' : '当前没有可建位置'
       const other = builds.find((a) => a.tile === slot && a.die >= 0 && a.die !== selected)
+      detail = noPlacementReason(s, selected, slot)
       if (other) switchDie = `<button type="button" class="placement-switch" data-cmd="die:${other.die}">换用 ${p.dice[other.die]} 点骰子</button>`
     }
   }
@@ -421,24 +526,24 @@ export function placementPicker(s, selected, slot = -1) {
 
 export function actionConfirmation(s, index, busy = false) {
   const a = s.actions[index]
-  const verbs = { take: '拿取', buy: '购买', place: '建造', sell: '出售' }
+  const verbs = { take: '拿取', buy: '购买', place: '建造', sell: '出售', workers: '招募', skip: '放弃' }
   const verb = a && verbs[a.kind]
   if (!verb) return ''
 
   const p = s.players[s.active]
   let subject, illustration, detail
-  if (a.kind === 'sell') {
+  let benefit = outcome(s, a)
+  if (a.kind === 'workers' || a.kind === 'skip') {
+    subject = a.kind === 'workers' ? '工人' : '本次奖励'
+    illustration = icon(a.kind === 'workers' ? 'workers' : 'arrow', 28)
+    detail = a.kind === 'workers' ? '获得 ' + benefit : '将跳过本次额外行动'
+    benefit = ''
+  } else if (a.kind === 'sell') {
     const quantity = p.goods[a.good]
     subject = `${a.good + 1} 号货物（${quantity} 枚）`
     illustration = goodTag(a.good, quantity)
-    const hasKnowledge = (id) =>
-      p.estate.some((t) => t?.color === 5 && t.kind === id)
-    const gains = [
-      `${quantity * s.players.length} 分`,
-      `${hasKnowledge(3) ? 2 : 1} 枚银币`,
-    ]
-    if (hasKnowledge(4)) gains.push('1 名工人')
-    detail = '整叠售出可得 ' + gains.join('、')
+    detail = '整叠售出可得 ' + benefit
+    benefit = ''
   } else {
     const placing = a.kind === 'place'
     const tile = placing ? p.storage[a.tile] : s.depots[a.depot][a.tile]
@@ -457,17 +562,19 @@ export function actionConfirmation(s, index, busy = false) {
   }
   let cost
   if (a.kind === 'buy') cost = '支付 2 枚银币'
+  else if (a.kind === 'skip') cost = effectNames[s.effect] + '效果 · 不消耗骰子'
   else if (a.die >= 0)
     cost = `使用第 ${a.die + 1} 枚骰子（${p.dice[a.die]} 点）`
   else if (s.effect === 8) cost = `白城堡奖励 · 白骰 ${s.white} 点`
   else cost = `${effectNames[s.effect]}奖励 · 免用骰子`
   if (a.workers) cost += ` · 花费 ${a.workers} 名工人`
 
-  return `<section class="action-confirmation table-choice" tabindex="-1" role="region" aria-label="行动确认" aria-describedby="confirmation-action confirmation-detail confirmation-cost">
+  return `<section class="action-confirmation table-choice" tabindex="-1" role="region" aria-label="行动确认" aria-describedby="confirmation-action confirmation-detail confirmation-cost${benefit ? ' confirmation-benefit' : ''}">
     <div class="confirmation-summary">
       <span class="confirmation-art" aria-hidden="true">${illustration}</span>
       <div><strong id="confirmation-action">${verb}${escape(subject)}</strong>
-        <p id="confirmation-detail">${escape(detail)}</p><p id="confirmation-cost">${escape(cost)}</p></div>
+        <p id="confirmation-detail">${escape(detail)}</p><p id="confirmation-cost">${escape(cost)}</p>
+        ${benefit ? `<div id="confirmation-benefit">${benefit.split(' · ').map(part => `<span>${escape(part)}</span>`).join('')}</div>` : ''}</div>
     </div>
     <div class="confirmation-controls">
       <button type="button" class="primary" data-cmd="confirm-action"${busy ? ' disabled' : ''}>确认${verb}</button>
@@ -475,9 +582,54 @@ export function actionConfirmation(s, index, busy = false) {
     </div></section>`
 }
 
-export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = false) {
+function rollButtons(s, selected, human, busy, playback) {
   const p = s.players[s.active]
-  const undoButton = `<button class="undo-round" data-cmd="undo-round" aria-label="撤回本轮" title="撤回本轮所有玩家已执行的行动"${canUndoRound ? '' : ' disabled'}>${icon('history', 16)}<span>撤回本轮</span></button>`
+  const normal = s.effect === 0
+  const nextDie = human && normal && !p.used[selected] ? selected : -1
+  const dice = p.dice
+    .map((v, i) => {
+      const featured = playback?.next.log.at(-1)[5].die === i
+      const chosen = i === nextDie || featured
+      const locked = !human || !!p.used[i] || !normal || busy
+      const label = featured ? (playback.stage === 'preview' ? '将使用' : playback.stage === 'moving' ? '使用中' : '刚使用') : p.used[i]
+        ? '已用'
+        : chosen
+          ? '已选中'
+          : human && normal
+            ? '可选'
+            : '未用'
+      return (
+        '<button class="die-btn' +
+        (chosen ? ' chosen' : '') +
+        (p.used[i] ? ' spent' : '') +
+        '" data-cmd="die:' +
+        i +
+        '" aria-pressed="' +
+        chosen +
+        '" aria-label="第 ' +
+        (i + 1) +
+        ' 枚骰子，' +
+        v +
+        ' 点，' +
+        label +
+        '" ' +
+        (locked ? 'disabled' : '') +
+        '>' +
+        die(v) +
+        '<span class="die-state">' +
+        label +
+        '</span></button>'
+      )
+    })
+    .join('')
+  return `<div class="dice-group" role="group" aria-label="本轮行动骰">${dice}</div>`
+}
+
+export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = false, canUndoStep = false, playback = null, docked = false) {
+  const p = s.players[s.active]
+  const undoButton = `<div class="undo-tools">
+    <button class="undo-round" data-cmd="undo-step" aria-label="撤销上一步" title="撤销上一步（Ctrl / ⌘ + Z）"${canUndoStep ? '' : ' disabled'}>${icon('undo', 16)}<span>撤销一步</span></button>
+    <button class="undo-round" data-cmd="undo-round" aria-label="撤回本轮" title="撤回本轮所有玩家已执行的行动"${canUndoRound ? '' : ' disabled'}>${icon('history', 16)}<span>撤回本轮</span></button></div>`
   if (s.finished)
     return (
       '<section id="action-panel" class="panel turn" aria-label="回合行动栏">' +
@@ -525,43 +677,9 @@ export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = fa
       )
     })
     .join('')
-  const dice = p.dice
-    .map((v, i) => {
-      const chosen = i === nextDie
-      const locked = !human || !!p.used[i] || !normal || busy
-      const label = p.used[i]
-        ? '已用'
-        : chosen
-          ? '已选中'
-          : human && normal
-            ? '可选'
-            : '未用'
-      return (
-        '<button class="die-btn' +
-        (chosen ? ' chosen' : '') +
-        (p.used[i] ? ' spent' : '') +
-        '" data-cmd="die:' +
-        i +
-        '" aria-pressed="' +
-        chosen +
-        '" aria-label="第 ' +
-        (i + 1) +
-        ' 枚骰子，' +
-        v +
-        ' 点，' +
-        label +
-        '" ' +
-        (locked ? 'disabled' : '') +
-        '>' +
-        die(v) +
-        '<span class="die-state">' +
-        label +
-        '</span></button>'
-      )
-    })
-    .join('')
   let instruction
   if (!human) instruction = '对手正在选择行动。'
+  else if (busy) instruction = '正在分析可选行动…'
   else if (s.effect === 8) instruction = `白城堡 · 使用白骰 ${s.white} 点额外行动，可用工人调点`
   else if (s.effect === 9) instruction = '起重机 · 选择一种建筑效果，终局自动匹配计分知识'
   else if (s.effect) instruction = effectNames[s.effect] + '效果 · 选择额外行动'
@@ -570,17 +688,21 @@ export function turn(s, g, selected, human, busy, prompt = '', canUndoRound = fa
   else {
     const face = p.dice[nextDie]
     const name = ord[face - 1] + '号仓'
-    instruction = `当前骰子 ${face} 点 · <button class="depot-link" data-cmd="locate:${face}"
-      aria-label="定位到${name}" aria-controls="depot-${face}">对应${name} ${icon('arrow', 12)}</button>`
+    const capacity = p.storage.length === 3 ? '预备区已满，可替换' : `对应${name}`
+    instruction = docked
+      ? `<button class="roll-summary s${s.active}" data-cmd="locate:${face}" title="定位到${name}" aria-controls="depot-${face}">
+          ${die(face)}<strong>已选 ${face} 点</strong><span>${capacity}</span></button>`
+      : `<span class="roll-note">当前骰子 ${face} 点 · </span><button class="depot-link" data-cmd="locate:${face}"
+          aria-label="定位到${name}" aria-controls="depot-${face}">对应${name} ${icon('arrow', 12)}</button>`
   }
   const normalStep = `<p class="instruction" role="status">${instruction}</p>
     <div class="moves" role="group" aria-label="回合行动">${buttons}</div>
-    <button class="hint" data-cmd="hint" ${!human || busy ? 'disabled' : ''}>${icon('spark', 15)} 获取行动建议</button>`
+    <button class="hint" data-cmd="hint" ${!human || busy ? 'disabled' : ''}>${icon(docked ? 'bulb' : 'spark', 15)} ${docked ? '行动建议' : '获取行动建议'}</button>`
   return `<section id="action-panel" class="panel turn" aria-label="回合行动栏">
-    <div class="turn-dice s${s.active}">
+    ${docked ? '' : `<div class="turn-dice s${s.active}">
       ${panelHeading('dice', seatName(s.active, g) + '的回合')}
-      <div class="dice-group" role="group" aria-label="本轮行动骰">${dice}</div>
-    </div>
+      ${rollButtons(s, selected, human, busy, playback)}
+    </div>`}
     <div class="turn-inner"><div id="action-step">${prompt || normalStep}</div></div>${undoButton}</section>`
 }
 function shipTrack(s, g, compact = false) {
@@ -635,13 +757,14 @@ export function market(s, selected, human, method, g) {
       .map((t, index) => {
         if (t.color === 6 && tiles[index - 1]?.color === 6) return ''
         const name = t.color === 6 ? t.name + ' ×' + (tiles.length - index) : t.name
-        const available =
-          depotTileActions(s, selected, depot, index, method).length > 0
+        const choices = depotTileActions(s, selected, depot, index, method)
+        const available = choices.length > 0
+        const preview = human && available ? ` draggable="true" data-forecast="${choices[0]}"` : ''
         const quiet = human && !s.finished && !available
         const label =
           (depot === 6 ? '黑市' : depot + 1 + ' 号货仓') + ' · ' + name
         return `<button class="market-tile${quiet ? ' inspect-only' : ''}" data-cmd="depot:${depot}:${index}"
-        ${tileHelp(t, label)}>
+        ${tileHelp(t, label)}${preview}>
         <span class="tile">${art(t)}</span><small>${escape(name)}</small>
       </button>`
       })
@@ -652,16 +775,20 @@ export function market(s, selected, human, method, g) {
 
   function cargoIn(depot) {
     const cargo = s.depotGoods[depot]
-    const tags = cargo.map((n, i) => (n ? goodTag(i, n) : '')).join('')
+    const tags = cargo.map((n, i) => (n ? goodTag(i, n, true) : '')).join('')
     if (!tags) return ''
     const canLoad = actions.some((action) =>
       loadsFrom(action, depot, s.depotGoods),
     )
-    return canLoad
-      ? `<button class="depot-goods load-cargo" data-cmd="cargo:${depot}" aria-label="从 ${depot + 1} 号货仓装载货物">
-          <span class="cargo-label">${icon('ship', 14)} 装货</span>${tags}
-        </button>`
-      : `<button class="depot-goods" data-cmd="explain-cargo:${depot}" aria-label="${depot + 1} 号仓的货物，建造船只后可装载"><span class="cargo-label">货物</span>${tags}</button>`
+    if (!canLoad)
+      return `<button class="depot-goods" data-cmd="explain-cargo:${depot}" aria-label="${depot + 1} 号仓的货物，${s.effect === 7 ? '无法装入' : '建造船只后可装载'}"><span class="cargo-label">货物</span>${tags}</button>`
+    const stacks = cargo.map((count, good) => {
+      if (!count) return ''
+      const available = actions.some(action => loadsFrom(action, depot, s.depotGoods) && (action.mask & (1 << good)))
+      return `<button data-cmd="cargo:${depot}:${good}"${available ? '' : ' disabled'}>${goodTag(good, count, true)}</button>`
+    }).join('')
+    return `<div class="depot-goods load-cargo"><button class="cargo-label" data-cmd="cargo:${depot}" aria-label="从 ${depot + 1} 号货仓装载货物">
+      ${icon('ship', 14)} 装货</button>${stacks}</div>`
   }
 
   function depotLabel(depot, hint) {
