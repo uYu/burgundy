@@ -8,7 +8,7 @@
 }
 .market .depot-area:has(.public-tracks) { grid-template-rows: auto 1fr; }
 .public-tracks { padding: 8px 10px 10px; background: #faf6ed; border-bottom: 1px solid var(--line); }
-.public-tracks h3 {
+.public-tracks h3, .modal-body .market-ship h3 {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -16,7 +16,9 @@
   font: 650 13px/1.4 var(--sans);
   color: #544633;
 }
-.public-tracks h3 small { color: var(--muted); font: 12px var(--sans); margin-left: auto; }
+.public-tracks h3 small, .modal-body .market-ship h3 small { color: var(--muted); font: 12px var(--sans); margin-left: auto; }
+.modal-body .round-supply img { width: min(90%, 44px); height: auto; aspect-ratio: 1; }
+.modal-body .round-supply li { text-align: center; word-break: keep-all; }
 .ship-track { margin-bottom: 7px; }
 .ship-lane {
   display: grid;

@@ -261,8 +261,7 @@
 .side-table #action-step .ai-feed [role="status"] { min-height: 0; flex: 0 1 auto; overflow-y: auto; }
 .side-table #action-step .ai-feed strong { display: block; margin-block: 5px; }
 .side-table #action-step .ai-feed small { font-size: 13px; }
-.side-table #action-step .ai-die { display: block; font-size: 14px; margin-bottom: 4px; }
-.side-table #action-step :is(.ai-arrow, .ai-context) { display: none; }
+.side-table #action-step .ai-context { display: none; }
 .side-table #action-step .cargo-picker { flex-wrap: nowrap; }
 .side-table .cargo-picker strong { display: block; }
 .side-table .cargo-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }

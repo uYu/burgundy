@@ -130,7 +130,8 @@ function render(data) {
     const budgets = data.simulations ? `双方每步 ${data.simulations} 次模拟` :
       data.budgetMs === data.opponentBudgetMs ? `双方每步 ${data.budgetMs / 1000} 秒` :
       `每步 ${data.budgetMs / 1000} 秒 / ${data.opponentBudgetMs / 1000} 秒`
-    const maps = data.mapMode === 'random' ? '随机地图 · ' : ''
+    const maps = data.mapMode === 'recorded' ? '前 20 轮沿用棋谱，第 21 轮起对测 · ' :
+      data.mapMode === 'random' ? '随机地图 · ' : ''
     const search = data.castleMatch && data.searchUnit === 'deeper-action'
       ? '双方逐动作加深（复用骰局） · ' : ''
     setText(byId('match-settings'), `${search}${maps}${data.totalGames / 2} 个开局 · 交换座位 · ${budgets}`)

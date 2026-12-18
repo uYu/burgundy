@@ -85,6 +85,75 @@ void diceAndStorage() {
     check(!hasAction(s, [](Action a) { return a.kind == Kind::Buy; }), "Second purchase offered in one turn");
 }
 
+void knowledge6Purchases() {
+    State s = newGame(2, 317);
+    const int seat = s.active;
+    auto& p = s.players[seat];
+    s.depots = {};
+    const Tile tower{Color::Building, Watchtower};
+    s.depots[0] = {{Color::Castle}, tower, {Color::Ship}, {Color::Mine},
+                   {Color::Knowledge, 12}, {Color::Pasture, Sheep, 2}};
+    s.depots[5] = {{Color::Building, Bank}};
+    s.depots[6] = {tower, {Color::Mine}};
+    p.storage = {{Color::Knowledge, 6}};
+    p.silver = p.workers = 4;
+    const auto workerBuy = [](Action a) { return a.kind == Kind::Buy && a.depot < 6; };
+    const auto blackBuy = [](Action a) { return a.kind == Kind::Buy && a.depot == 6; };
+    check(!hasAction(s, workerBuy), "Knowledge 6 in storage must not enable purchases");
+    p.storage.clear();
+    p.knowledge[6] = p.knowledge[8] = p.knowledge[12] = true;
+    p.workers = 1;
+    check(!hasAction(s, workerBuy) && hasAction(s, blackBuy), "Silver or die discounts funded a worker purchase");
+    p.workers = 4;
+    int numbered = 0, black = 0;
+    for (auto a : legalActions(s)) {
+        if (workerBuy(a)) {
+            ++numbered;
+            check(a.die == -1 && a.workers == 2 && s.depots[a.depot][a.tile].color == Color::Building,
+                  "Knowledge 6 must cost two workers and target only beige buildings");
+        }
+        if (blackBuy(a)) {
+            ++black;
+            check(a.die == -1 && !a.workers, "Black depot must only accept silver");
+        }
+    }
+    check(numbered == 2 && black == 2, "Incorrect building or black market choices");
+    PlanFeatures plan{};
+    knowledgePlan(s, 6, plan);
+    check(plan[ExtraBuyFaces] == 2 && plan[MarketTargets] == 2, "Plan included non-building or black tiles");
+    for (bool workersFirst : {true, false}) {
+        State turn = s;
+        ActionReport payment;
+        if (!workersFirst) apply(turn, requireAction(turn, blackBuy));
+        apply(turn, requireAction(turn, workerBuy), &payment);
+        check(turn.usedKnowledge6 && !hasAction(turn, workerBuy) && hasAction(turn, blackBuy) == workersFirst &&
+              payment.workers == -2 && !payment.silver, "Worker purchase shared a limit or charged twice");
+        if (workersFirst) apply(turn, requireAction(turn, blackBuy));
+        auto& actor = turn.players[seat];
+        check(turn.bought && !hasAction(turn, blackBuy) && !hasAction(turn, workerBuy) &&
+              actor.silver == 2 && actor.workers == 2 && actor.used == p.used && actor.storage.size() == 2,
+              "Purchases must preserve dice and each be limited to one per turn");
+        actor.used.fill(true);
+        apply(turn, requireAction(turn, [](Action a){ return a.kind == Kind::End; }));
+        check(turn.active != seat && !turn.bought && !turn.usedKnowledge6, "Purchase limits leaked into the next turn");
+    }
+
+    p.used[0] = true;
+    p.silver = p.workers = 0;
+    const auto recruit = requireAction(s, [](Action a){ return a.kind == Kind::Workers; });
+    State empty = s;
+    empty.depots[0] = {{Color::Castle}};
+    empty.depots[5].clear();
+    apply(empty, recruit);
+    check(empty.active != seat, "No numbered buildings left but the turn stayed open");
+    apply(s, recruit);
+    check(s.active == seat && hasAction(s, workerBuy) && !hasAction(s, blackBuy),
+          "Recruiting with the last die must unlock a worker purchase without silver");
+    apply(s, requireAction(s, workerBuy));
+    check(s.active != seat && !p.workers && p.storage.front().kind == Watchtower && !p.score,
+          "A purchased building belongs in storage and must not trigger its effect");
+}
+
 void placeAndCollect() {
     State s = newGame(2, 101);
     auto& p = s.players[s.active];
@@ -433,13 +502,154 @@ void searchContestedShipping() {
     }
 }
 
-State duelRound(int seed, int round) {
+State duelRound(int seed, int round, bool classicPrefix = false) {
     State s = newGame(2, seed);
+    s.replayClassic6 = classicPrefix;
     while ((s.phase - 1) * 5 + s.round < round) {
         const auto moves = legalActions(s);
         apply(s, moves.at(choose_action(s, 1)));
     }
+    s.replayClassic6 = false;
     return s;
+}
+
+void duelEndgame() {
+    using namespace std::chrono_literals;
+    // The winning take is outside the intermediate policy's usual top five.
+    State last = duelRound(29, 25);
+    while (last.turnIndex == 0)
+        apply(last, legalActions(last).at(choose_action(last, 1)));
+    const int seat = last.active;
+    // Moving the opponent's total up or down must not make a guaranteed
+    // loss or win an excuse to give up points.
+    for (int level : {1, 2}) for (int shift : {0, 30, -30}) {
+        State s = last;
+        s.players[1 - seat].score += shift;
+        const auto pick = legalActions(s).at(choose_action(s, level));
+        check(pick.kind == Kind::Take, "Missed the decisive final take");
+        const auto& tile = s.depots.at(pick.depot).at(pick.tile);
+        check(tile.color == Color::Knowledge && tile.kind == 10,
+              "Missed the final knowledge tile");
+        apply(s, pick);
+        while (!s.finished)
+            apply(s, legalActions(s).at(choose_action(s, level)));
+        check(s.players[seat].score == 169 && s.players[1 - seat].score == 164 + shift,
+              "Final-turn search gave away points when the winner was already decided");
+    }
+
+    MctsBudget extra{30s, 512};
+    extra.checkLastTurn = true;
+    for (int round : {21, 22, 23, 24, 25}) {
+        State s = duelRound(11, round);
+        RootTrialStats base, trial, replay;
+        const int old = choose_action(s, 2, {30s, 512}, DuelSearch::CatBoost, &base);
+        const int next = choose_action(s, 2, extra, DuelSearch::CatBoost, &trial);
+        check(!base.lastTurnChecks && !base.lastTurnImprovements,
+              "Default search ran experimental endgame checks");
+        if (round == 22 || round == 23) {
+            check(trial.simulations == 512 && trial.lastTurnImprovements > 0 &&
+                  trial.lastTurnImprovements <= trial.lastTurnChecks && trial.lastTurnChecks <= 512,
+                  "Final-turn checks were skipped or counted more than once per simulation");
+            auto hidden = publicSearchWorld(s, 17);
+            check(choose_action(hidden, 2, extra, DuelSearch::CatBoost, &replay) == next &&
+                  trial.treeActions == replay.treeActions && trial.lastTurnChecks == replay.lastTurnChecks &&
+                  trial.lastTurnImprovements == replay.lastTurnImprovements,
+                  "Final-turn checks read hidden draws");
+        } else {
+            check(!trial.lastTurnChecks && !trial.lastTurnImprovements && old == next &&
+                  trial.treeActions == base.treeActions,
+                  "Final-turn rollout changed another search horizon or the exact solver");
+        }
+    }
+}
+
+void phaseFiveSearch() {
+    using namespace std::chrono_literals;
+    MctsBudget baseline{30s, 1280}, five = baseline, wins = baseline;
+    five.finale = DuelFinale::Margin;
+    wins.finale = DuelFinale::WinReview;
+    for (int round : {16, 20, 21, 22, 25}) {
+        const State s = duelRound(11, round);
+        RootTrialStats old, extended, review;
+        const int original = choose_action(s, 2, baseline, defaultDuelSearch, &old);
+        const int margin = choose_action(s, 2, five, defaultDuelSearch, &extended);
+        const int pick = choose_action(s, 2, wins, defaultDuelSearch, &review);
+        if (round == 21) {
+            check(!old.simulatedPhaseEnds && extended.simulatedPhaseEnds == baseline.maxSimulations,
+                  "Fifth phase did not add exactly the missing round");
+        } else {
+            check(original == margin && old.treeActions == extended.treeActions,
+                  "Five-round margin experiment changed another round");
+        }
+        if (round < 21 || round == 25) {
+            check(pick == original && !review.pairedWorlds && review.treeActions == old.treeActions,
+                  "Win review changed the opening or final solver");
+            continue;
+        }
+        RootTrialStats other;
+        const int replay = choose_action(publicSearchWorld(s, 317), 2, wins, defaultDuelSearch, &other);
+        check(pick == replay && review.winsGained == other.winsGained && review.winsLost == other.winsLost &&
+              review.pairedWorlds == other.pairedWorlds && review.simulations <= baseline.maxSimulations &&
+              review.simulatedPhaseEnds == review.simulations, "Win review budget or hidden information leak");
+        for (int offset : {-500, 500}) {
+            State decided = s;
+            decided.players[s.active].score += offset;
+            const int action = choose_action(decided, 2, wins, defaultDuelSearch, &review);
+            check(action == review.shortChoice && !review.winsGained && !review.winsLost,
+                  "Review overrode the margin pick with no difference in wins");
+        }
+    }
+}
+
+void advancedPenultimateSale() {
+    using namespace std::chrono_literals;
+    // Map 9, game 4 of the planning duel. Replay through the second player's
+    // shipment in round 24, before the last die or any round 25 roll.
+    State s = newGame(2, 210002, {9, 9}, {34, 20});
+    constexpr int history[] = {
+        11, 4, 6, 4, 1, 3, 1, 4, 6, 2, 6, 1, 1, 3, 1, 3, 3, 1, 0, 0, 0, 0, 7, 1,
+        0, 1, 1, 2, 3, 4, 2, 1, 2, 11, 3, 0, 5, 0, 0, 0, 0, 3, 3, 2, 11, 12, 3, 4,
+        0, 1, 46, 9, 0, 7, 1, 0, 0, 1, 25, 13, 2, 0, 9, 2, 1, 2, 9, 32, 3, 14, 0, 4,
+        5, 4, 0, 30, 2, 4, 0, 1, 46, 3, 0, 5, 44, 4, 10, 0, 2, 43, 44, 5, 8, 2, 2, 81,
+        3, 4, 5, 3, 1, 74, 7, 33, 0, 0, 16, 6, 53, 9, 6, 0, 5, 4, 3, 3, 6, 4, 1, 10,
+        2, 2, 6, 13, 15, 57, 13, 0, 1, 14, 6, 3, 1, 9, 1, 0, 1, 7, 5, 1, 1, 11, 1,
+    };
+    for (int index : history) apply(s, legalActions(s).at(index));
+    const auto& p = s.players[s.active];
+    check(s.phase == 5 && s.round == 4 && s.turnIndex == 1 && s.active == 0 &&
+          p.goods[1] == 2 && p.goods[2] == 1 && p.dice[1] == 3 && !p.used[1],
+          "Round 24 sale replay reached the wrong position");
+
+    // Across all 7,776 final rolls, selling the single 3 and ending wins
+    // 4,866 times. Spending a worker to sell both 2s wins 4,248 times.
+    constexpr MctsBudget budget{30s, 131072};
+    RootTrialStats stats;
+    const auto sale = legalActions(s).at(choose_action(s, 2, budget, defaultDuelSearch, &stats));
+    check(sale.kind == Kind::Sell && sale.good == 2 && sale.workers == 0,
+          "Advanced search missed the more profitable round 24 sale");
+    check(stats.pairedWorlds >= 64 && stats.pairedWorlds <= 256 && stats.simulations == budget.maxSimulations,
+          "Round 24 review skipped paired rolls or exceeded its budget");
+    check(stats.challenger >= 0 && stats.shortChoice != stats.challenger &&
+          (stats.winsGained > 0 || stats.winsLost > 0) && !(stats.winsGained && stats.winsLost),
+          "Paired sale results disagree with the one-sided final roll advantage");
+    RootTrialStats replay;
+    const int again = choose_action(publicSearchWorld(s, 123), 2, {30s, 8192}, defaultDuelSearch, &replay);
+    check(legalActions(s).at(again).good == sale.good && replay.pairedWorlds == stats.pairedWorlds &&
+          replay.winsGained + replay.winsLost == stats.winsGained + stats.winsLost,
+          "Sale review draws depended on the tree budget or hidden dice");
+    choose_action(s, 2, {30s, 639}, defaultDuelSearch, &stats);
+    check(!stats.pairedWorlds && stats.simulations == 639, "Insufficient budget for a win review");
+
+    for (int leader : {0, 1}) {
+        State decided = s;
+        decided.players[leader].score += 500;
+        const int pick = choose_action(decided, 2, {30s, 8192}, defaultDuelSearch, &stats);
+        check(pick == stats.shortChoice && !stats.pairedWorlds && stats.simulations == 8192,
+              "Round 24 review changed the margin choice in a decided game");
+    }
+    apply(s, sale);
+    check(legalActions(s).at(choose_action(s, 2, {30s, 8192})).kind == Kind::End,
+          "Advanced search spent silver after the winning sale");
 }
 
 void reserveLookahead() {
@@ -521,6 +731,62 @@ void duelTreeValue() {
     check(std::abs(correction(s) + delta) < 1e-8, "Tree correction depends on seat numbering");
 }
 
+void advancedInventory() {
+    for (int expansions : {0, int(AllExpansions)}) {
+        State s = newGame(2, 212, {1, 1}, {}, expansions);
+        const Tile mine{Color::Mine}, ship{Color::Ship}, herd{Color::Pasture, Cow, 4};
+        auto& left = s.players[0];
+        auto& right = s.players[1];
+        for (int i = 0; i < 37; ++i) {
+            if (board()[i].color == Color::Mine) left.estate[i] = mine;
+            if (board()[i].color == Color::Ship) right.estate[i] = ship;
+        }
+        // No adjacent pasture yet. This reserve still has future uses.
+        for (int i = 0; i < 37; ++i)
+            check(!canPlaceTile(left, herd, i), "Expected a disconnected pasture");
+        left.storage = {herd};
+        right.storage = {mine};
+        if (expansions) right.storage.push_back({Color::Inn});
+        const double base = planningMargin(s);
+        const double expected = base + duelTreeCorrection(s, base);
+        check(catBoostMargin(s) == expected, "A disconnected tile or inn lost its reserve value");
+        left.storage = {mine, herd, mine};
+        right.storage.insert(right.storage.begin(), ship);
+        check(catBoostMargin(s) == expected && planningMargin(s) != base,
+              "Full terrain counted as useful storage or affected the training baseline");
+        check(left.storage.size() == 3 && left.storage[1].kind == Cow && right.storage[0].color == Color::Ship,
+              "Projection changed real reserve slots");
+    }
+}
+
+void advancedMoveEquivalence() {
+    State s = newGame(2, 202, {1, 1});
+    auto& p = s.players[s.active];
+    p.goods.fill(0);
+    p.workers = 4;
+    p.silver = 2;
+    const Tile cow{Color::Pasture, Cow, 2}, ship{Color::Ship};
+    p.storage = {ship, ship, cow};
+    s.depots = {};
+    s.depots[0] = {cow, cow, {Color::Pasture, Cow, 3}, {Color::Pasture, Sheep, 2}};
+    s.depots[1] = {cow};
+    s.depots[6] = {{Color::Mine}, {Color::Mine}};
+    for (int die : {1, 2}) {
+        p.dice = {1, die};
+        const auto legal = legalActions(s);
+        RootTrialStats stats;
+        const int index = choose_action(s, 2, {std::chrono::seconds(30), 512}, defaultDuelSearch, &stats);
+        // Per distinct die: four depot offers x two discards, two ship
+        // sites and recruiting. Buying a mine has two discards in total.
+        check(legal.size() == 46, "Changed the public list of duplicate tiles");
+        check(stats.rootMoves == 11 * die + 2 && stats.rootVisited == stats.rootMoves,
+              "Duplicate moves changed the dice, depot, animal, quantity or placement choices");
+        const auto& move = legal.at(index);
+        check(move.discard != 1 && move.tile != 1 && (die != 1 || move.die != 1),
+              "Advanced search returned a duplicate rather than the first legal move");
+    }
+}
+
 void duelSearchVersions() {
     using namespace std::chrono_literals;
     // A single expansion exposes the opening proposed by the full-turn beam.
@@ -536,16 +802,21 @@ void duelSearchVersions() {
                          DuelSearch::V0_7, DuelSearch::V0_8, DuelSearch::V0_9, DuelSearch::CatBoost}) {
         check(buy(version, Color::Castle), "Turn search missed the two-castle chain");
         for (int seed : {27, 58}) {
-            State s = duelRound(seed, 25);
+            // Keep the original seed 58 puzzle up to the last round. With
+            // knowledge 6 the tower now costs two workers, saving one point.
+            State s = duelRound(seed, 25, seed == 58);
             const int first = s.active;
-            // Both lines have been checked by exhaustive final-round minimax.
-            // 27 denies cargo, 58 sells before buying and placing a tower.
+            bool boughtTower = false;
             while (!s.finished) {
                 const auto legal = legalActions(s);
-                apply(s, legal.at(choose_action(s, 2, {5s, 1}, version)));
+                const auto& pick = legal.at(choose_action(s, 2, {5s, 1}, version));
+                if (s.active == first && pick.kind == Kind::Buy && pick.workers == 2)
+                    boughtTower = s.depots[pick.depot][pick.tile].kind == Watchtower;
+                apply(s, pick);
             }
             const int diff = s.players[first].score - s.players[1 - first].score;
-            check(diff == (seed == 27 ? -5 : 28), "Final-round search lost guaranteed points");
+            check(diff == (seed == 27 ? -5 : 29), "Final-round search lost guaranteed points");
+            if (seed == 58) check(boughtTower, "Final-round search missed a knowledge 6 purchase");
         }
     }
 
@@ -1318,6 +1589,7 @@ int main() {
         std::array<Timing, 3> timings{};
         for (int count = 2; count <= 4; ++count) checkInitialState(count);
         diceAndStorage();
+        knowledge6Purchases();
         placeAndCollect();
         chainsAndRegions();
         tilePlanningFeatures();
@@ -1331,7 +1603,12 @@ int main() {
         reserveLookahead();
         abilityFeatures();
         duelTreeValue();
+        advancedInventory();
+        advancedMoveEquivalence();
         duelSearchVersions();
+        duelEndgame();
+        phaseFiveSearch();
+        advancedPenultimateSale();
         completeTurnSearch();
         widenedRoundReveals();
         for (int players : {2, 3}) searchInformationBoundary(players);

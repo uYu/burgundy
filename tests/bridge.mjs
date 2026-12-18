@@ -2,12 +2,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { build } from '../scripts/build.mjs'
-import { castleOpening, duelPresets, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
+import { castleOpening, duelPresets, engineSnapshot, openingFor, phaseFiveStarts, scoreboardPosition, seatsFor } from '../scripts/duel-utils.mjs'
 import { decisionHints, depotTileActions } from '../web/decision.js'
 import { art, market } from '../web/view.js'
 import { scoreDetail, scoreSheet } from '../web/score.js'
 import { outcome } from '../web/preview.js'
 import { existsSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const bin = build()
 function call(
@@ -17,6 +20,7 @@ function call(
   level = 1,
   players = 3,
   seed = 135,
+  flags = [],
 ) {
   const args = [
     players,
@@ -27,12 +31,36 @@ function call(
     ...history,
     ...config,
   ]
-  const { status, stdout } = spawnSync(bin, [], {
+  const { status, stdout } = spawnSync(bin, flags, {
     input: args.join(' ') + '\n',
     encoding: 'utf8',
   })
   return { status, data: JSON.parse(stdout) }
 }
+test('Opt-in dice preview matches played rounds, stops at five and stays out of AI requests', () => {
+  for (const count of [2, 4]) {
+    const history = []
+    const config = [2, 7, ...Array(count).fill(1), ...Array(count).fill(-1)]
+    const play = (mode, preview = false) => call(mode, history, config, 1, count, 35, preview ? ['--phase-dice'] : [])
+    assert.equal(play(1, true).status, 1)
+    assert.equal(play(2, true).status, 1)
+    const { data: forecast } = play(0, true)
+    assert.deepEqual(forecast.rolls.map(r => r.round), [2, 3, 4, 5])
+    let state = play(0).data
+    assert.ok(!('rolls' in state))
+    for (const row of forecast.rolls) {
+      while (state.round < row.round && history.length < 200) {
+        state = play(2).data
+        assert.ok(!('rolls' in state))
+        history.push(state.choice)
+      }
+      assert.equal(state.phase, 1)
+      assert.deepEqual(row, { round: state.round, white: state.white, dice: state.players.map(p => p.dice) })
+      assert.deepEqual(play(0, true).data.rolls, forecast.rolls.slice(row.round - 1))
+    }
+  }
+})
+
 function twoPlayerSnapshot(seed, history = []) {
   const { status, data } = call(0, history, [0], 1, 2, seed)
   assert.equal(status, 0)
@@ -139,6 +167,130 @@ test('Duel versions accept a shared simulation cap and reject unknown versions',
   assert.equal(search('--budget-ms', '1000').status, 1)
   assert.equal(search('--duel-search', 'invalid').status, 1)
   assert.equal(search('--duel-search').status, 1)
+})
+function advancedReplay(seed, map, castle, history, ...flags) {
+  const input = [2, seed, 1, 2, history.length, ...history, 1, map, map, castle, castle]
+  const { status, stdout } = spawnSync(bin, ['--fixed-simulations', '2048', '--search-stats', ...flags],
+    { input: input.join(' ') + '\n', encoding: 'utf8' })
+  assert.equal(status, 0)
+  return JSON.parse(stdout)
+}
+
+test('Advanced duels merge equivalent church purchases and keep silver when the opponent has no sites', () => {
+  const history = [
+    1, 2, 8, 10, 8, 1, 2, 7, 4, 4, 1, 2, 13, 0, 10, 3, 13, 3, 7, 1, 2, 0, 1, 18,
+    3, 11, 1, 0, 5, 4, 1, 2, 2, 25, 12, 3, 6, 2, 1, 19, 4, 0, 4, 3, 17, 0, 0, 3,
+    0, 3, 4, 0, 14, 6, 4, 22, 22, 3, 3, 3, 9, 3, 10, 0, 17, 0, 1, 9, 11, 9, 1, 14,
+    1, 3, 2, 3, 3, 0, 6, 4, 15, 1, 2, 6, 3, 2, 0, 2, 13, 2, 10, 15, 3, 34, 33, 1,
+    0, 8, 6, 1, 0, 6, 0, 6, 0, 3, 0, 13, 1, 1, 9, 6, 1, 24, 32, 3, 2, 0, 4, 1,
+    6, 11, 5, 2, 2, 3, 6,
+  ]
+  const run = (...extra) => advancedReplay(540018, 7, 34, [...history, ...extra])
+  const s = run()
+  const baseline = advancedReplay(540018, 7, 34, history, '--duel-search', 'v0.9')
+  assert.deepEqual(s.actions, baseline.actions)
+  assert.equal(s.actions.length, 26)
+  assert.equal(baseline.searchStats.rootMoves, 26)
+  assert.equal(s.searchStats.rootMoves, 16)
+  assert.equal(s.searchStats.rootVisited, 16)
+  // Both copies of the church and both ships still have their original save indices.
+  for (const index of [21, 22, 24, 25]) {
+    const a = s.actions[index]
+    assert.equal(a.kind, 'buy')
+    assert.equal(s.depots[a.depot][a.tile].name, '教堂')
+    assert.equal(s.players[s.active].storage[a.discard].name, '船只')
+  }
+  const { data: saved, status } = call(0, [...history, 25], [1, 7, 7, 34, 34], 2, 2, 540018)
+  assert.equal(status, 0)
+  assert.equal(saved.players[s.active].storage[2].name, '教堂')
+  assert.equal(s.choice, 13)
+  const next = run(s.choice)
+  assert.equal(next.players[s.active].storage[1].name, '牛 ×4')
+  assert.equal(next.players[s.active].silver, 2)
+  assert.equal(next.actions[next.choice].kind, 'end')
+})
+
+test('Advanced duels can still take the last mine away from an opponent who can use it', () => {
+  const history = [
+    2, 1, 13, 0, 1, 1, 1, 0, 3, 1, 1, 1, 0, 39, 3, 15, 1, 3, 2, 0, 7, 10, 4, 2,
+    12, 3, 29, 1, 18, 2, 2, 21, 9, 2, 7, 24, 2, 5, 24, 0, 9, 1, 2, 8, 1, 1, 2, 2,
+    21, 1, 2, 1, 2, 6, 3, 6, 20, 32, 3, 3, 1, 36, 27, 2, 57, 1, 9, 13, 2, 3, 7, 1,
+    1, 10, 0, 0, 0, 11, 0, 0, 3, 2, 0, 9, 0, 9, 2, 5, 35, 36, 10, 0, 1, 9, 60, 3,
+    16, 21, 8, 19, 0, 20, 2, 10, 9, 12, 5, 6, 0, 45, 13, 0, 1, 6, 10, 5, 6, 1, 31, 4,
+    5, 22, 15, 26, 40, 64, 8, 5,
+  ]
+  // Only the archived opening predates the knowledge 6 rules change.
+  const run = (...extra) => advancedReplay(470013, 2, 21, [...history, ...extra], '--classic-steps', String(history.length))
+  const s = run()
+  // With the revised rules the AI may place a cow before denying the mine.
+  const afterDie = s.actions[s.choice].kind === 'place' ? run(s.choice) : s
+  const buy = afterDie.actions[afterDie.choice]
+  assert.equal(buy.kind, 'buy')
+  assert.equal(afterDie.depots[buy.depot][buy.tile].name, '矿山')
+  // Check the buy-first line independently, including the subsequent discard.
+  const mine = s.actions.findIndex(a => a.kind === 'buy' && s.depots[a.depot][a.tile].name === '矿山')
+  const next = run(mine)
+  const take = next.actions[next.choice]
+  assert.equal(take.kind, 'take')
+  assert.equal(next.players[s.active].storage[take.discard].name, '矿山')
+  assert.equal(next.depots[take.depot][take.tile].name, '知识 16')
+})
+
+test('Final-turn rollout experiment is limited to advanced two-player CatBoost', () => {
+  const { version, flags } = duelPresets.get('catboost-endgame')
+  const run = (count, level, ...args) => spawnSync(bin, [
+    '--search-stats', '--fixed-simulations', '16', ...flags, ...args,
+  ], { input: `${count} 135 1 ${level} 0 0\n`, encoding: 'utf8' })
+  const opening = run(2, 2, '--duel-search', version)
+  assert.equal(opening.status, 0)
+  const { searchStats } = JSON.parse(opening.stdout)
+  assert.equal(searchStats.lastTurnChecks, 0)
+  assert.equal(searchStats.lastTurnImprovements, 0)
+  assert.equal(run(2, 2, ...flags).status, 1)
+  assert.equal(run(2, 2, '--duel-search', 'v0.9').status, 1)
+  assert.equal(run(2, 1).status, 1)
+  assert.equal(run(3, 2).status, 1)
+})
+test('Phase-five duels replay a shared opening and reserve paired draws only for win review', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'burgundy-phase-five-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const record = {
+    finished: true, seed: 460032, map: 9, castles: [34, 20], seats: [0, 1], scores: [172, 170],
+    history: [
+      0, 0, 5, 1, 0, 5, 0, 3, 2, 1, 1, 5, 1, 3, 0, 0, 6, 18, 0, 12, 1, 1, 0, 0, 11, 0, 1, 1, 3, 30,
+      5, 7, 0, 27, 25, 1, 2, 26, 2, 24, 2, 5, 2, 0, 9, 6, 38, 15, 1, 1, 10, 0, 1, 14, 7, 4, 22, 21,
+      0, 24, 1, 30, 18, 8, 1, 12, 17, 1, 0, 6, 9, 5, 36, 8, 18, 53, 23, 37, 0, 8, 0, 6, 3, 5, 3, 21,
+      2, 35, 29, 2, 1, 25, 2, 33, 31, 9, 0, 30, 27, 5, 29, 3, 24, 4, 1, 6, 1, 23, 2, 6, 6, 49, 0, 10,
+      21, 2, 1, 11, 13, 0, 1, 34, 3, 2, 16, 29, 7, 50, 34, 25, 1, 51, 2, 49, 24, 2, 15, 15, 1, 15,
+      6, 10, 5, 5, 3, 6,
+    ],
+  }
+  for (const game of [2, 1])
+    await writeFile(join(dir, `game-${game}.json`), JSON.stringify({ ...record, game }))
+  await assert.rejects(phaseFiveStarts(bin, dir, 2), /已完赛种子/)
+  const [{ seed, prefix, opening }] = await phaseFiveStarts(bin, dir, 1)
+  assert.deepEqual(prefix, record.history.slice(0, 117))
+  const play = name => engineSnapshot(bin, seed, prefix, opening, {
+    level: 2, args: [...duelPresets.get(name).flags, '--fixed-simulations', '1280', '--search-stats'],
+  }, true)
+  const margin = await play('catboost-five')
+  assert.equal(margin.searchStats.simulatedPhaseEnds, 1280)
+  assert.equal(margin.searchStats.pairedWorlds, 0)
+  const { choice, searchStats: stats } = await play('catboost-wins')
+  assert.equal(stats.simulations, 1280)
+  assert.equal(stats.pairedWorlds, 128)
+  assert.equal(stats.turnDepthCounts.reduce((a, b) => a + b), 1280)
+  assert.ok(stats.winsGained > stats.winsLost && stats.winsGained + stats.winsLost <= 128)
+  assert.equal(choice, stats.challenger)
+  assert.notEqual(choice, stats.shortChoice)
+  const reject = (n, level, ...flags) => assert.equal(spawnSync(bin, ['--duel-finale', 'wins', ...flags],
+    { input: `${n} 135 1 ${level} 0 0\n` }).status, 1)
+  reject(2, 1)
+  reject(3, 2)
+  reject(2, 2, '--duel-finale', 'margin')
+  reject(2, 2, '--duel-search', 'v0.9')
+  reject(2, 2, '--duel-horizon', 'six')
+  reject(2, 2, '--duel-endgame')
 })
 test('Knowledge search can buy an early scoring tile without always preferring it to a mine', () => {
   // Same market, two decisions in the first round of the recorded map 6 duel.
@@ -548,7 +700,8 @@ test('Clicking a warehouse and then its destination spends the two selected dice
 test('Acquisition previews use only the new tile and remaining dice and workers', () => {
   for (const [seed, history] of [
     [5, []], [8, []], [2, [5, 1]], [317, [3, 5, 12, 14, 2]],
-    [317, [3, 5, 12, 14, 2, 0, 14, 13, 13, 0, 0, 36, 11, 11]],
+    [317, [3, 5, 12, 14, 2, 2, 8, 14, 14]],
+    [317, [3, 5, 12, 14, 2, 2, 8, 14, 14, 27, 4, 1, 12, 12, 12]],
   ]) {
     const state = twoPlayerSnapshot(seed, history)
     const player = state.players[state.active]

@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { build } from '../scripts/build.mjs'
 import { guide } from '../web/guide.js'
 import { art } from '../web/view.js'
+import { actionRoute, routeBar } from '../web/action-route.js'
 
 // Extract one rendered element, including nested elements of the same type.
 function region(html, id) {
@@ -64,7 +65,7 @@ async function loadTable(seed = 5, history = [], config = {}, wide = false) {
     document: { configurable: true, value: document },
     window: { configurable: true, value: {
       ...surface,
-      matchMedia: () => ({ matches: wide, addEventListener() {} }),
+      matchMedia: typeof wide === 'function' ? wide : () => ({ matches: wide, addEventListener() {} }),
     } },
     localStorage: {
       configurable: true,
@@ -87,15 +88,14 @@ async function loadTable(seed = 5, history = [], config = {}, wide = false) {
           ...(request.maps ?? Array(request.count).fill(1)),
           ...(request.castles ?? Array(request.count).fill(-1))] : [0]
         const args = [request.count, request.seed, mode, level, history.length, ...history, ...setup]
-        state = JSON.parse(
-          execFileSync(binary, { input: args.join(' ') + '\n' }),
-        )
+        const replay = request.classicSteps ? ['--classic-steps', String(request.classicSteps)] : []
+        state = JSON.parse(execFileSync(binary, replay, { input: args.join(' ') + '\n' }))
         return { ok: true, json: async () => state }
       },
     },
   })
-  await import(`../web/app.js?fixture=${++fixtureId}`)
-  await nextTurn()
+  const { ready } = await import(`../web/app.js?fixture=${++fixtureId}`)
+  await ready
 
   function button(cmd) {
     assert.ok(
@@ -286,7 +286,23 @@ test('Only three difficulties remain and old model saves resume at advanced leve
   }
 })
 
-test('A preview identifies the die and target before the game saves or consumes the action', async () => {
+test('Routes use the original slot, skip absent dice and keep the same numbers on landing', () => {
+  const before = { active: 1, actions: [{ tile: 1, depot: 6 }] }
+  const routeFor = info => actionRoute(before, { choice: 0, log: [[1, 1, 1, 0, '', info]] })
+  const place = routeFor({ kind: 'place', die: 0, face: 4, cell: 12 })
+  assert.deepEqual(place.map(stop => stop.label), ['4点', '预备2', '第13格'])
+  assert.match(place[1].selector, /data-view-seat="1".*nth-child\(2\)/)
+  assert.match(place[2].selector, /data-view-seat="1".*data-cell="12"/)
+  const buy = routeFor({ kind: 'buy', die: -1, depot: 6, slot: 0 })
+  assert.deepEqual(buy.map(stop => stop.label), ['黑市', '预备1'])
+  for (const stage of ['moving', 'result'])
+    assert.match(routeBar({ route: buy, stage }), /aria-current="step"><b>2<\/b>预备1/)
+  const load = routeFor({ kind: 'collect', die: -1, depot: 1, depot2: 2 })
+  assert.match(load[0].selector, /#depot-2.*#depot-3/)
+  assert.deepEqual(routeFor({ kind: 'end', die: -1 }), [])
+})
+
+test('A route previews every stop before focusing the die or consuming the action', async () => {
   const history = [8, 6, 0, 6, 2]
   const table = await loadTable(1, history, { humans: 1 })
   assert.match(table.html, /rival-arrival/)
@@ -294,9 +310,22 @@ test('A preview identifies the die and target before the game saves or consumes 
   await nextTurn()
   assert.equal(table.requests.length, 2)
   assert.deepEqual(table.history, history)
-  assert.match(table.step(), /准备行动/)
   const move = table.state.log.at(-1)
+  assert.match(table.step(), /路线预告/)
+  assert.match(table.step(), /class="ai-route"/)
+  assert.doesNotMatch(table.step(), /aria-current="step"/)
   assert.ok(table.step().includes(move[4].split(' · 骰')[0]))
+  assert.doesNotMatch(table.html, /将使用/)
+  table.click('next-ai')
+  assert.deepEqual(table.history, history)
+  assert.match(table.step(), /选骰/)
+  assert.ok(table.step().includes(`aria-current="step"><b>1</b>${move[5].face}点`))
+  assert.doesNotMatch(table.step(), /准备行动/)
+  table.click('next-ai')
+  assert.deepEqual(table.history, history)
+  assert.match(table.step(), /准备行动/)
+  assert.ok(table.step().includes(move[4].split(' · 骰')[0]))
+  assert.match(table.step(), /aria-current="step"><b>2<\/b>/)
   assert.ok(table.step().includes(`第 ${move[5].die + 1} 枚骰子 · ${move[5].face} 点`))
   assert.match(table.html, /将使用/)
   table.click('toggle-ai')
@@ -347,6 +376,10 @@ test('Paused opponents advance once and keep their review available', async () =
   table.click('next-ai')
   await nextTurn()
   assert.equal(table.history.length, 5)
+  assert.match(table.step(), /路线预告 · 已暂停/)
+  table.click('next-ai')
+  assert.match(table.step(), /选骰 · 已暂停/)
+  table.click('next-ai')
   assert.match(table.step(), /准备行动/)
   table.click('next-ai')
   assert.match(table.step(), /执行中/)
@@ -359,6 +392,64 @@ test('Paused opponents advance once and keep their review available', async () =
   assert.match(table.modalHtml, /data-cmd="replay:6"/)
   assert.ok(table.modalHtml.includes(table.state.log.at(-1)[4]))
   assert.equal(table.requests.length, 2)
+})
+
+test('Switching between phone and portrait tablet preserves a pending move and the chosen die', async () => {
+  const portrait = { matches: false, addEventListener(_, fn) { this.change = fn } }
+  const table = await loadTable(5, [], {}, query =>
+    query.includes('orientation: portrait') ? portrait : { matches: false, addEventListener() {} })
+  table.click('die:1')
+  table.click('kind:workers')
+  const preview = table.step()
+  assert.match(preview, /data-cmd="confirm-action"/)
+  for (const tablet of [true, false]) {
+    portrait.matches = tablet
+    portrait.change()
+    const owner = region(table.html, tablet ? 'estate-panel-0' : 'action-panel')
+    assert.match(owner, /data-cmd="die:1" aria-pressed="true"/)
+    assert.equal(table.step(), preview)
+    assert.equal(table.html.match(/id="action-panel"/g).length, 1)
+    assert.equal(table.requests.length, 1)
+    assert.deepEqual(table.history, [])
+  }
+})
+
+test('Phone supply button shows the white die and opens the ship lanes in track order', async () => {
+  const table = await loadTable(317, [], { count: 4, humans: 4 }, query => ({
+    matches: query.includes('max-width: 720px') || query.includes('max-height: 850px'), addEventListener() {},
+  }))
+  const trackOrder = html => [...html.matchAll(/data-ship-seat="(\d+)"/g)].map(m => Number(m[1]))
+  assert.match(table.html, /class="ship-track ship-summary"/)
+  assert.ok(table.html.includes(`本轮白骰 ${table.state.white} 点`))
+  assert.deepEqual(trackOrder(table.html), table.state.track)
+  table.click('supply')
+  assert.match(table.modalHtml, /class="ship-track"/)
+  assert.deepEqual(trackOrder(table.modalHtml), table.state.track)
+  assert.ok(table.modalHtml.includes(`本轮白骰将货物送入 ${table.state.white} 号仓`))
+  assert.match(table.modalHtml, /data-cmd="phase-dice"/)
+  assert.match(table.html, /预看骰子/)
+  assert.ok(!table.requests.some(request => request.phaseDice))
+  assert.deepEqual(table.history, [])
+})
+
+test('Phone duels switch estates in place and return to the active player for a move', async () => {
+  const table = await loadTable(5, [], {}, query => ({
+    matches: query.includes('max-width: 720px'), addEventListener() {},
+  }))
+  const home = table.state.active
+  const rival = 1 - home
+  const shown = () => Number(table.html.match(/class="table-grid duel-table" data-view="(\d)"/)[1])
+  table.click('seat:' + rival)
+  assert.equal(shown(), rival)
+  table.click('kind:take')
+  assert.equal(shown(), home)
+  const choice = table.step()
+  table.click('seat:' + rival)
+  assert.equal(shown(), rival)
+  table.click('seat:' + home)
+  assert.equal(table.step(), choice)
+  assert.equal(table.requests.length, 1)
+  assert.deepEqual(table.history, [])
 })
 
 test('Wide duels put dice in the active header and confirmation and undo below both boards', async () => {
@@ -394,8 +485,17 @@ test('The last opposing action keeps the old round and dice visible until handof
   await nextTurn()
   checkLogPlacement()
   table.click('toggle-ai')
+  assert.match(table.step(), /看选骰/)
+  assert.match(table.step(), /<b>1<\/b>6点.*<b>2<\/b>6号仓.*<b>3<\/b>预备2/)
+  assert.match(table.step(), /市政厅/)
+  table.click('next-ai')
+  assert.match(table.step(), /看地块/)
+  assert.match(table.step(), /市政厅/)
+  table.click('next-ai')
+  assert.match(table.step(), /市政厅/)
   table.click('next-ai')
   assert.match(table.step(), /执行中/)
+  assert.match(table.step(), /aria-current="step"><b>3<\/b>预备2/)
   checkLogPlacement()
   table.click('next-ai')
   checkLogPlacement()
@@ -667,6 +767,7 @@ test('The action bar offers compatible slots, keeps the held tile on die changes
   const { click, step } = table
   click('kind:place')
   assert.match(step(), /选择要建造的地块/)
+  assert.match(step(), /<dialog class="action-picker"/)
   for (const slot of [0, 1]) {
     assert.match(step(), new RegExp(`data-cmd="hold:${slot}" aria-pressed="false"`))
     assert.match(step(), new RegExp(`预备区第 ${slot + 1} 槽 · 瞭望塔 · 2 格可建`))
@@ -675,6 +776,7 @@ test('The action bar offers compatible slots, keeps the held tile on die changes
   assert.match(step(), /选择要建造的地块/)
   click('hold:0')
   assert.match(step(), /免工 · 2 格/)
+  assert.doesNotMatch(step(), /action-picker/)
   click('hold:1')
   assert.match(step(), /data-cmd="hold:1" aria-pressed="true"/)
   click('die:0')
@@ -711,6 +813,7 @@ test('Full reserve replacement and a search suggestion stay in the same action p
   const { click, step } = table
   click('depot:0:0')
   assert.match(step(), /预备区已满/)
+  assert.match(step(), /<dialog class="action-picker"/)
   click('storage:1')
   assert.match(step(), /替换预备区第 2 槽的「牛 ×3」/)
   click('cancel-confirmation')
@@ -728,10 +831,66 @@ test('Full reserve replacement and a search suggestion stay in the same action p
   assert.deepEqual(table.history, history)
 })
 
+test('Crane offers all nine effects in a reopenable picker and the last one starts a white die action', async () => {
+  const history = [14, 5, 2]
+  const table = await loadTable(35, history, {
+    version: 2, classicSteps: 0, expansions: { tiles: true, whiteCastles: true, inns: true },
+  })
+  table.click('kind:copy')
+  assert.match(table.step(), /<dialog class="action-picker"/)
+  assert.match(table.step(), /data-cmd="open-picker"/)
+  assert.match(table.step(), /data-cmd="hide-picker"/)
+  const options = [...table.step().matchAll(/data-cmd="play:(\d+)"/g)]
+  assert.equal(options.length, 9)
+  assert.match(table.step(), /白城堡.+用白骰 6 点行动/)
+  assert.deepEqual(table.history, history)
+  table.click('play:' + options.at(-1)[1])
+  await nextTurn()
+  assert.equal(table.state.effect, 8)
+  assert.match(table.step(), /白城堡 · 白骰 6 点/)
+  assert.doesNotMatch(table.step(), /action-picker/)
+})
+
+test('Market reward uses a picker for the available ships and animals before normal confirmation', async () => {
+  const table = await loadTable(35, [14, 5, 2, 3], {
+    version: 2, classicSteps: 0, expansions: { tiles: true, whiteCastles: true, inns: true },
+  })
+  table.click('kind:take')
+  assert.match(table.step(), /集市 · 选择地块/)
+  assert.match(table.step(), /1 号仓 · 船只/)
+  table.click('depot:0:1')
+  assert.match(table.step(), /拿取「船只」/)
+  assert.doesNotMatch(table.step(), /action-picker/)
+})
+
+test('Grouped shipping distinguishes single and neighbouring depots through confirmation', async () => {
+  // Knowledge 5, 28 legal shipments split across 12 single and paired routes.
+  const table = await loadTable(1, [
+    14,6,1,22,6,1,2,10,0,29,0,0,13,11,5,1,2,4,5,0,5,0,1,7,1,9,0,4,25,8,6,5,24,9,23,11,23,11,23,11,
+    11,5,21,10,12,10,21,10,12,12,25,0,23,11,27,0,11,23,11,11,11,11,11,11,11,11,8,21,0,24,13,3,28,4,12,0,12,12,6,33,
+  ], { version: 2, classicSteps: 0 })
+  const options = () => [...table.step().matchAll(/data-cmd="play:(\d+)"/g)].map(m => Number(m[1]))
+  table.click('route:5')
+  assert.deepEqual(options(), [25, 24, 23, 22])
+  table.click('cancel-placement')
+  table.click('route:5:0')
+  assert.deepEqual(options(), [29, 28, 27, 26])
+  table.click('play:26')
+  assert.match(table.step(), /核对装船货物/)
+  assert.match(table.step(), /6 号仓取.*1 号仓取/)
+  table.click('cancel-confirmation')
+  assert.deepEqual(options(), [29, 28, 27, 26])
+  table.click('play:26')
+  table.click('confirm-action')
+  await nextTurn()
+  assert.equal(table.history.at(-1), 26)
+})
+
 test('A ship with multiple cargo choices uses the action panel for its choices', async () => {
   const history = [15, 14, 13, 15, 14, 14, 31, 15, 6, 12]
   const table = await loadTable(7, history)
   assert.match(table.step(), /装船 · 已存 2 \/ 3 种/)
+  assert.match(table.step(), /<dialog class="action-picker"/)
   table.click('cargo:2')
   assert.match(table.step(), /3 号仓取 1号×1/)
   table.click('cancel-confirmation')
@@ -759,16 +918,22 @@ test('A ship with multiple cargo choices uses the action panel for its choices',
   assert.equal(table.state.players[1].goods[3], 1)
 })
 
+const currentRules = { version: 2, classicSteps: 0 }
+const knowledge6Opening = [3, 5, 12, 14, 2, 2, 8, 14, 14]
+
 test('Knowledge 6 asks how to pay only when both methods are legal', async () => {
-  const history = [3, 5, 12, 14, 2]
-  const table = await loadTable(317, history)
+  const history = knowledge6Opening
+  const table = await loadTable(317, history, currentRules)
   const { click, step, cancelChoice } = table
-  const tile = 'depot:5:0'
+  const tile = 'depot:3:1'
   for (const [kind, cost] of [
-    ['take', /使用第 2 枚骰子/],
-    ['buy', /支付 2 枚银币/],
+    ['take', /使用第 1 枚骰子/],
+    ['buy', /知识 6 · 支付 2 名工人/],
   ]) {
     click(tile)
+    assert.match(step(), /知识 6 · 工人购买/)
+    assert.match(step(), /<dialog class="action-picker"/)
+    assert.doesNotMatch(step(), /银币/)
     table.pickPayment(kind)
     assert.match(step(), cost)
     assert.match(step(), /data-cmd="confirm-action"/)
@@ -783,6 +948,10 @@ test('Knowledge 6 asks how to pay only when both methods are legal', async () =>
     cancelChoice()
   }
   click('depot:0:0')
+  assert.match(step(), /支付 2 名工人/)
+  assert.doesNotMatch(step(), /银币|data-cmd="pay:/)
+  click('cancel-confirmation')
+  click('depot:6:0')
   assert.match(step(), /支付 2 枚银币/)
   assert.match(step(), /data-cmd="confirm-action"/)
   assert.deepEqual(table.history, history)
@@ -790,15 +959,41 @@ test('Knowledge 6 asks how to pay only when both methods are legal', async () =>
 })
 
 test('Choosing a payment method with a full reserve then asks which tile to replace', async () => {
-  const history = [3, 5, 12, 14, 2, 0, 14, 13, 13, 0, 0, 36, 11, 11]
-  const table = await loadTable(317, history)
+  const history = [...knowledge6Opening, 27, 4, 1, 12, 12, 12]
+  const table = await loadTable(317, history, currentRules)
+  assert.match(table.step(), /工人购买/)
   await table.confirmMove('buy', () => {
     table.click('depot:3:0')
     table.pickPayment('buy')
-    assert.match(table.step(), /预备区已满/)
+    assert.match(table.step(), /预备区已满.*2 名工人/)
     assert.doesNotMatch(table.step(), /data-cmd="confirm-action"/)
     table.click('storage:2')
     assert.match(table.step(), /替换预备区第 3 槽/)
   })
+  assert.equal(table.state.players[0].workers, 0)
   assert.equal(table.state.players[0].silver, 0)
+  assert.equal(table.state.players[0].storage[2].name, '集市')
+  assert.deepEqual(table.state.players[0].used, [0, 0])
+  assert.equal(table.state.usedKnowledge6, 1)
+  assert.equal(table.state.bought, 0)
+})
+
+test('Old knowledge 6 purchases replay at the original price, including across undo and reload', async () => {
+  const table = await loadTable(317, [3, 5, 12, 14, 2, 6])
+  assert.equal(table.saved.classicSteps, 6)
+  assert.equal(table.state.players[0].storage[0].name, '城堡')
+  assert.equal(table.state.log.at(-1)[5].silver, -2)
+  table.click('undo-step')
+  await nextTurn()
+  assert.equal(table.saved.classicSteps, 5)
+  assert.equal(table.state.actions.some(a => a.kind === 'buy' && a.depot !== 6), false)
+  await table.confirmMove('workers', () => table.click('kind:workers'))
+  await table.confirmMove('buy', () => table.click('depot:0:0'))
+  const reloaded = await loadTable(317, table.history, table.saved)
+  assert.equal(reloaded.saved.classicSteps, 5)
+  assert.deepEqual(reloaded.state, table.state)
+  assert.equal(reloaded.state.players[0].silver, 2)
+  assert.equal(reloaded.state.players[0].workers, 0)
+  assert.match(reloaded.step(), /银币购买/)
+  assert.equal(reloaded.state.log.at(-1)[4], '花 2 名工人购买瞭望塔（1 号仓）')
 })

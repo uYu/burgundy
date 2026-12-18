@@ -57,7 +57,7 @@ struct Action {
     int good = -1;     // 0..5 for Sell
     int mask = 0;      // Collect: bit set for each type of goods to load
     int depot2 = -1;   // optional neighbouring depot when using knowledge 5
-    int workers = 0;   // workers spent adjusting a die
+    int workers = 0;   // workers spent adjusting a die or paying for knowledge 6
 };
 
 struct FinalPoints {
@@ -109,7 +109,9 @@ struct PublicState {
     bool abilityModel = false;
     std::vector<Player> players;
     int active = 0, phase = 1, round = 1, whiteDie = 1;
-    bool finished = false, bought = false;
+    bool finished = false, bought = false;        // silver purchase
+    bool usedKnowledge6 = false;                  // separate once-per-turn building purchase
+    bool replayClassic6 = false;                  // only while reading pre-update history
     Effect effect = Effect::None;
     std::array<std::vector<Tile>,7> depots;         // depot 6 is black
     std::array<std::array<int,6>,6> depotGoods{};   // [depot][goods type]
@@ -117,6 +119,27 @@ struct PublicState {
     int turnIndex = 0, trackClock = 0;
     std::array<int,6> bonusClaims{};
     std::array<int,5> phaseGoods{};                // all five face-up goods, 0..5
+};
+
+constexpr int knowledge6Cost = 2;
+
+// Buying never consumes a die. A numbered depot and the black market
+// have independent costs and limits, even when both offer the same building.
+struct Purchases {
+    bool silver, workers, classic;
+    Purchases(const PublicState& s, int seat) {
+        const auto& p = s.players[seat];
+        silver = p.silver >= 2 && (s.active != seat || !s.bought);
+        workers = !s.replayClassic6 && p.knowledge[6] && p.workers >= knowledge6Cost &&
+                  (s.active != seat || !s.usedKnowledge6);
+        classic = s.replayClassic6 && p.knowledge[6] && silver;
+    }
+    bool numbered() const { return workers || classic; }
+    bool allows(int depot, const Tile& tile) const {
+        return depot == 6 ? silver : classic || (workers && tile.color == Color::Building);
+    }
+    int workerCost(int depot) const { return depot < 6 && workers ? knowledge6Cost : 0; }
+    bool available(const PublicState& s) const;
 };
 
 struct State : PublicState {

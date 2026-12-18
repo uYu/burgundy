@@ -7,19 +7,23 @@ import {
   moveBadge,
   moveImage,
   terrainLegend,
+  total,
   seats,
   estate,
   turn,
   market,
+  shipTrack,
+  phaseSupply,
   escape,
   seatName,
   actionNames,
+  purchaseOptions,
+  purchasePrice,
   actionConfirmation,
   placementPicker,
   colors,
   art,
   effectNames,
-  goodTag,
   phases,
   die,
 } from './view.js'
@@ -34,6 +38,7 @@ import { attachDrag } from './drag.js'
 import { capturePieces, animatePieces } from './piece-motion.js'
 import { animateResources } from './resource-motion.js'
 import { speeds, startsTurn, actionFrame, turnBanner, changes, rivalLog } from './opponent.js'
+import { actionRoute, pointToAction, routeBar } from './action-route.js'
 import { castleSelection, mapPreview, prepareOpening } from './opening.js'
 const app = document.querySelector('#app'),
   dialog = document.querySelector('#dialog'),
@@ -42,13 +47,20 @@ const hideTileTooltip = attachTileTooltip(
   app,
   document.querySelector('#tile-tooltip'),
   previewMarket,
+  active => {
+    lookingUp = active
+    if (!active) return schedule()
+    stopAI()
+    app.setAttribute('aria-busy', String(busy))
+  },
 )
 document.querySelector('#brand-mark').innerHTML = crest
 const key = 'burgundy.table.v1'
 const difficultyNames = ['入门', '中级', '高级']
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]
 const defaults = () => ({
-  version: 1,
+  version: 2,
+  classicSteps: 0,
   seed: newSeed(),
   count: 2,
   humans: 1,
@@ -62,12 +74,18 @@ function load() {
     if (!raw) return defaults()
     const v = JSON.parse(raw)
     if (
-      v.version !== 1 ||
+      ![1, 2].includes(v.version) ||
       !Number.isInteger(v.humans) ||
       v.humans < 1 ||
       v.humans > v.count
     )
       throw Error('无法读取存档。')
+    // Action indices up to this point used the original knowledge 6 rules.
+    if (v.version === 1) {
+      v.classicSteps = v.history.length
+      v.version = 2
+    }
+    v.classicSteps ??= 0
     // Older saves could pin a search variant or use a separate model level.
     if (v.level === 3 || v.level === 4) v.level = 2
     delete v.duelSearch
@@ -81,8 +99,10 @@ let g = load(),
   seat = 0,
   selected = 0,
   tableChoice = null,
+  pickerHidden = false,
   pendingAction = null,
   undoRoundOpen = false,
+  lookingUp = false,
   aiController = null,
   playback = null,
   inspection = null,
@@ -95,8 +115,15 @@ let g = load(),
 const human = () => s && !g.opening && !s.finished && !playback && !inspection && s.active < g.humans
 const pace = () => speeds[g.speed] ?? speeds[1]
 const introducing = () => !playback && !s.finished && !g.waitForAI && s.active >= g.humans && pace().intro && startsTurn(s)
-const wideTable = window.matchMedia?.('(min-width: 1080px) and (aspect-ratio > 1/1)')
+const wideTable = window.matchMedia?.('(min-width: 961px) and (orientation: landscape)')
+// Portrait tablets can keep the dice on both estates above the market.
+const portraitTablet = window.matchMedia?.('(min-width: 721px) and (max-width: 960px) and (orientation: portrait)')
+const phoneTable = window.matchMedia?.('(max-width: 720px), (max-width: 960px) and (max-height: 500px)')
+const narrowTracks = window.matchMedia?.('(max-width: 960px), (max-width: 1200px) and (max-height: 850px)')
 wideTable?.addEventListener('change', () => render())
+phoneTable?.addEventListener('change', () => render())
+narrowTracks?.addEventListener('change', () => render())
+portraitTablet?.addEventListener('change', () => { if (g?.count === 2) render() })
 function activeMap() {
   return app.querySelector(`[data-view-seat="${s.active}"] .hexmap`)
 }
@@ -105,8 +132,8 @@ function previewMarket(button, note) {
   if (!move || busy || undoRoundOpen) return
   const player = s.players[s.active]
   const { summary, costs } = followUp(player, move)
-  const payment = move.kind === 'buy' ? '银币购买' : move.die < 0 ? '奖励拿取' : `骰 ${player.dice[move.die]} 拿取`
-  note.textContent = `${payment}${move.workers ? '（耗 ' + move.workers + ' 工人）' : ''} → ${summary}`
+  const payment = move.kind === 'buy' ? purchasePrice(move) + '购买' : move.die < 0 ? '奖励拿取' : `骰 ${player.dice[move.die]} 拿取`
+  note.textContent = `${payment}${move.kind !== 'buy' && move.workers ? '（耗 ' + move.workers + ' 工人）' : ''} → ${summary}`
   if (!pendingAction && !tableChoice?.slotActions && tableChoice?.type !== 'hint' &&
       player.used.some((used, index) => !used && index !== move.die))
     return highlightSites(activeMap(), costs.values())
@@ -134,7 +161,7 @@ function save() {
     }
   }
 }
-async function request(config, mode = 0, signal) {
+async function request(config, mode = 0, { signal, phaseDice } = {}) {
   const r = await fetch('./api/game', {
     method: 'POST',
     signal,
@@ -143,9 +170,11 @@ async function request(config, mode = 0, signal) {
       count: config.count,
       seed: config.seed,
       history: config.history,
+      classicSteps: Math.min(config.classicSteps, config.history.length),
       maps: config.maps,
       castles: config.castles,
       expansions: config.expansions,
+      ...(phaseDice ? { phaseDice } : {}),
       mode,
       level: mode === 1 ? 2 : config.level,
     }),
@@ -157,8 +186,11 @@ async function request(config, mode = 0, signal) {
 function displayedState() {
   return playback?.result ?? s
 }
+let clearCue
 function render() {
   if (!s) return
+  clearCue?.()
+  clearCue = null
   clearMotion?.()
   clearMotion = null
   hideTileTooltip()
@@ -176,7 +208,10 @@ function render() {
   const before = review?.before ?? s
   const locked = busy || undoRoundOpen || !!inspection
   const watching = !undoRoundOpen && (review || introducing())
-  const dock = wideTable?.matches && paired ? { before, busy: locked, playback: review } : null
+  const dock = paired && (wideTable?.matches || portraitTablet?.matches)
+    ? { before, busy: locked, playback: review } : null
+  // The market can be below the fold on small landscape tablets.
+  const trackView = dock || !narrowTracks?.matches ? 'full' : phoneTable?.matches ? 'market' : 'status'
   const latest = recordedTurns(shown, g)[0]
   const controls = turn(before, g, selected, human(), locked, inspection ? traceControls() : actionStep(latest),
     !inspection && !undoRoundOpen && (!busy || aiController !== null) && roundStartIndex() >= 0, !inspection && canUndoStep(),
@@ -184,7 +219,8 @@ function render() {
   const journal = inspection?.turn ?? (watching && startsTurn(before) && review?.stage !== 'result'
     ? { id: before.active, phase: before.phase, round: before.round, moves: [] }
     : latest)
-  const pendingMove = !inspection && review && review.stage !== 'result' ? review : null
+  const pendingMove = !inspection && ['preview', 'moving'].includes(review?.stage) ? review : null
+  const home = shown.active < g.humans ? shown.active : 0
   const focus = inspection?.step ?? (review?.stage === 'result' ? shown.log.length : -1)
   const statusLog = dock && journal?.id >= g.humans
     ? rivalLog(journal, focus, pendingMove, seatName(journal.id, g)) : ''
@@ -199,15 +235,16 @@ function render() {
       banner: watching && !review && id === shown.active ? turnBanner(shown, g) : '' })
   app.innerHTML =
     (besideBoard || dock ? '' : controls) +
-    hero(shown, g, inspection?.turn ?? latest, statusLog) +
-    `<div class="table-jumps" aria-label="棋桌定位"${undoRoundOpen ? ' inert' : ''}>
-      <button data-cmd="jump:home">领地</button><button data-cmd="jump:reserve">预备区</button>
-      <button data-cmd="jump:market">公共货仓</button><button data-cmd="jump:others">${paired ? '对手' : '玩家'}</button>
-    </div><div class="table-scroll"${undoRoundOpen && !besideBoard ? ' inert' : ''}>` +
+    hero(shown, g, inspection?.turn ?? latest, statusLog, trackView) +
+    (paired ? `<div class="table-jumps" role="group" aria-label="切换领地"${undoRoundOpen || watching ? ' inert' : ''}>
+      <button data-cmd="seat:${home}" aria-pressed="${viewed === home}">领地</button>
+      <button data-cmd="seat:${1 - home}" aria-pressed="${viewed !== home}">对手</button>
+    </div>` : '') +
+    `<div class="table-scroll"${undoRoundOpen && !besideBoard ? ' inert' : ''}>` +
     (paired ? '' : seats(shown, g, viewed)) +
-    `<div class="table-grid${paired ? ' duel-table' : ''}${dock ? ' docked' : besideBoard ? ' side-table' : ''}">` +
+    `<div class="table-grid${paired ? ' duel-table' : ''}${dock ? ' docked' : besideBoard ? ' side-table' : ''}" data-view="${viewed}">` +
     estateFor(paired ? 0 : viewed) +
-    market(shown, selected, human(), selectedDepotMethod(), g) +
+    market(shown, selected, human(), selectedDepotMethod(), g, trackView) +
     (paired ? estateFor(1) : '') +
     '</div><footer class="table-foot">' +
     (paired ? terrainLegend() + `<div class="board-decision-key" aria-label="棋盘标记">
@@ -216,14 +253,15 @@ function render() {
     '<small>' + icon('check', 13) + (storeWarn ? '本局暂未保存' : '本机自动保存') +
     ' · ' + activeRules(s) + '</small></footer></div>' + (dock ? controls : '')
   app.querySelector('.table-scroll').scrollTop = inspection ? inspection.scroll : scrollTop
+  if (!busy && !pickerHidden && !dialog.open) openPicker()
   const rows = app.querySelector('.rival-rows')
   if (rows && rows.scrollHeight > rows.clientHeight) {
     const active = rows.querySelector('[aria-current]')
     rows.scrollTop = active ? active.offsetTop + active.offsetHeight - rows.clientHeight : rows.scrollHeight
   }
   if (inspection) {
-    highlightIntent(inspection)
-    for (const button of app.querySelectorAll('button:not([data-cmd^="trace:"]):not([data-cmd="leave-trace"]):not([data-cmd^="jump:"])'))
+    clearCue = pointToAction(app, inspection, true)
+    for (const button of app.querySelectorAll('button:not([data-cmd^="trace:"]):not([data-cmd="leave-trace"])'))
       button.disabled = true
     app.querySelector('[data-cmd="leave-trace"]')?.focus({ preventScroll: true })
     return
@@ -231,12 +269,10 @@ function render() {
   if (besideBoard && undoRoundOpen)
     for (const control of app.querySelectorAll('.table-scroll button:not(#action-panel button)'))
       control.disabled = true
-  if (review?.stage === 'preview') {
+  if (review) {
     document.querySelector('#toast').classList.remove('show')
-    highlightIntent(playback)
-  } else if (review?.stage === 'moving') {
-    highlightLanding(review)
-  } else if (latest && latest.moves.at(-1).step === s.log.length && !pendingAction && !tableChoice) {
+    clearCue = pointToAction(app, review, manualAI)
+  } else if (human() && latest && latest.moves.at(-1).step === s.log.length && !pendingAction && !tableChoice) {
     const owner = `[data-view-seat="${latest.id}"]`
     for (const { entry } of latest.moves) {
       const move = entry[5]
@@ -247,12 +283,6 @@ function render() {
     }
     const last = latest.moves.findLast(({ entry }) => entry[5].kind !== 'end')?.entry[5]
     if (last?.slot >= 0) app.querySelector(`${owner} [data-slot="${last.slot}"]`)?.classList.add('last-received')
-  }
-  if (watching && paired && !dock && window.matchMedia?.('(max-width: 720px)').matches) {
-    if (!review) app.querySelector('.rival-active')?.scrollIntoView({ block: 'start' })
-    if (review?.stage === 'preview') app.querySelector('.ai-source')?.scrollIntoView({ block: 'nearest' })
-    if (review?.stage === 'moving') app.querySelector('.ai-destination')?.scrollIntoView({ block: 'nearest' })
-    if (review?.stage === 'result') app.querySelector('.rival-log')?.scrollIntoView({ block: 'nearest' })
   }
   if (tableChoice?.type === 'cell' && seat === s.active)
     app
@@ -286,39 +316,6 @@ function render() {
         .querySelector(`[data-cmd="sell-good:${targetIndex}"]`)
         ?.classList.add('pending-target')
   }
-}
-function highlightIntent({ before, next }) {
-  const action = before.actions[next.choice]
-  const owner = `[data-view-seat="${before.active}"]`
-  const mark = selector => app.querySelector(selector)?.classList.add('ai-source')
-  if (action.kind === 'take' || action.kind === 'buy') {
-    mark(`[data-cmd="depot:${action.depot}:${action.tile}"]`)
-    app.querySelector(`${owner} .reserve-space:nth-child(${next.log.at(-1)[5].slot + 1})`)?.classList.add('ai-destination')
-  } else if (action.kind === 'place') {
-    mark(`${owner} [data-slot="${action.tile}"]`)
-    app.querySelector(`${owner} [data-cell="${action.cell}"]`)?.classList.add('ai-target')
-  } else if (action.kind === 'sell') {
-    mark(`${owner} .goods-stacks [data-good="${action.good}"]`)
-    app.querySelector(`${owner} .sold-tray`)?.classList.add('ai-destination')
-  } else if (action.kind === 'collect') {
-    for (const depot of shipment(before, next.choice).depots)
-      mark(`#depot-${depot + 1} .depot-goods`)
-    if (action.mask) app.querySelector(`${owner} .goods-tray`)?.classList.add('ai-destination')
-  } else if (action.kind === 'workers' || action.kind === 'hire') {
-    if (action.kind === 'hire') mark(`${owner} .treasury`)
-    mark(`${owner} .workforce`)
-  } else if (action.kind === 'copy') {
-    const crane = before.log.findLast(entry => entry[0] === before.active && entry[5].kind === 'place')
-    if (crane) app.querySelector(`${owner} [data-cell="${crane[5].cell}"]`)?.classList.add('last-built')
-  }
-}
-function highlightLanding({ before, next }) {
-  const owner = `[data-view-seat="${before.active}"]`
-  const info = next.log.at(-1)[5]
-  const destination = info.cell >= 0 ? `[data-cell="${info.cell}"]`
-    : info.slot >= 0 ? `[data-slot="${info.slot}"]`
-    : { sell: '.sold-tray', collect: '.goods-tray', workers: '.workforce', hire: '.workforce' }[info.kind]
-  if (destination) app.querySelector(`${owner} ${destination}`)?.classList.add('ai-destination')
 }
 function previewIndex() {
   if (pendingAction) return pendingAction.index
@@ -365,17 +362,17 @@ function close() {
 }
 function settings() {
   modal('操作设置', `<form id="preferences">
-    <label>AI 行动速度<select name="speed">${speeds.map(({name, preview, moving, result}, index) =>
-      `<option value="${index}"${index === (g.speed ?? 1) ? ' selected' : ''}>${name} · ${preview ? `选择 ${preview / 1000} 秒，执行 ${moving / 1000} 秒，结算 ${result / 1000} 秒` : `间隔 ${result / 1000} 秒`}</option>`
+    <label>AI 行动速度<select name="speed">${speeds.map(({name, plan, dice, preview, moving, result}, index) =>
+      `<option value="${index}"${index === (g.speed ?? 1) ? ' selected' : ''}>${name} · ${preview ? `预告 ${plan / 1000} 秒，选择 ${(dice + preview) / 1000} 秒，执行 ${moving / 1000} 秒，结算 ${result / 1000} 秒` : `间隔 ${result / 1000} 秒`}</option>`
     ).join('')}</select></label>
-    <p class="muted">标准和观赏会先提示对手回合，再逐步展示选择、执行和结算。点「暂停」可逐步看。快速和极速跳过演示，仍可点行动清单回看。</p>
+    <p class="muted">标准和观赏会先在行动栏预告整条路线。棋盘上的编号与行动栏对应，沿箭头看下一处。点「暂停」可逐步看。快速和极速跳过演示，仍可点行动清单回看。高级 AI 每步最多思考约 2 秒。</p>
     <label class="quick-option"><input type="checkbox" name="quick"${g.doubleClick ? ' checked' : ''}>双击同一地块、落点或货物直接确认</label>
     <h3>棋桌快捷操作</h3>
     <dl class="shortcuts">
       <dt>1 / 2</dt><dd>切换骰子</dd><dt>Enter</dt><dd>确认选中的行动</dd>
       <dt>Esc / 右键</dt><dd>取消选择</dd><dt>Ctrl / ⌘ + Z</dt><dd>撤销本轮最后一步真人行动</dd>
     </dl>
-    <p>拖动货仓地块到预备区，或将预备地块拖至领地，松开后核对行动。手机长按地块可查看效果。</p>
+    <p>拖动货仓地块到预备区，或将预备地块拖至领地，松开后核对行动。手机可长按地块，或打开「查地块」后点选查看效果，点「退出查看」恢复操作。</p>
     <button class="primary wide" type="submit">完成</button></form>`)
   const form = content.querySelector('#preferences')
   form.onsubmit = event => {
@@ -403,7 +400,7 @@ dialog.addEventListener('click', (e) => {
 })
 function schedule() {
   clearTimeout(timer)
-  if (!s || g.opening || (s.finished && !playback) || human() || busy || inspection || traceRequest || manualAI || aiPaused || undoRoundOpen || g.waitForAI || dialog.open || document.hidden)
+  if (!s || g.opening || (s.finished && !playback) || human() || busy || inspection || traceRequest || manualAI || aiPaused || lookingUp || undoRoundOpen || g.waitForAI || dialog.open || document.hidden)
     return
   const speed = pace()
   const delay = playback ? speed[playback.stage] : introducing() ? speed.intro : speed.preview ? 700 : speed.result
@@ -415,39 +412,42 @@ let manualAI = false
 function advanceAI() {
   if (busy || g.opening || dialog.open || document.hidden || inspection || undoRoundOpen || g.waitForAI || (s.finished && !playback)) return
   clearTimeout(timer)
+  if (playback?.stage === 'plan' || playback?.stage === 'dice') {
+    playback.stage = playback.stage === 'plan' && playback.route[0].stage === 'dice' ? 'dice' : 'preview'
+    render()
+    return schedule()
+  }
   if (playback?.stage === 'preview' && pace().moving) {
     const { before, next } = playback
     const pieces = capturePieces(app)
-    playback = { before, next, stage: 'moving', result: actionFrame(before, next, true) }
+    playback = { ...playback, stage: 'moving', result: actionFrame(before, next, true) }
     render()
     clearMotion = animatePieces(app, pieces, before, playback.result, before.actions[next.choice], pace().moving / 1050)
     return schedule()
   }
-  if (playback && playback.stage !== 'result') return applyAI(playback.next)
+  if (playback && playback.stage !== 'result') return applyAI(playback.next, playback.route)
   if (playback) {
     const { before } = playback
     playback = null
     if (wideTable?.matches || human()) seat = s.active
-    if (!s.finished && !human() && !startsTurn(s)) return ai()
     render()
+    if (!s.finished && !human() && !startsTurn(s)) return ai()
     animateTurn(before)
-    if (human() && g.count === 2 && window.matchMedia?.('(max-width: 720px)').matches)
-      app.querySelector(`[data-view-seat="${s.active}"]`)?.scrollIntoView({ block: 'start' })
     if (s.finished) return result()
     if (introducing()) return schedule()
   }
   if (!human()) ai()
 }
-function applyAI(next) {
+function applyAI(next, route) {
   const before = s
   g.history.push(next.choice)
   setState(next)
   save()
   if (!pace().preview) return finishAction(before, next.choice)
-  playback = { before, next, stage: 'result', result: actionFrame(before, next, false) }
+  playback = { before, next, route, stage: 'result', result: actionFrame(before, next, false) }
   if (wideTable?.matches) seat = before.active
+  // Keep the opponent's score and resource changes together in the action bar.
   render()
-  clearMotion = animateResources(app, before, playback.result)
   schedule()
 }
 async function ai() {
@@ -459,7 +459,7 @@ async function ai() {
   busy = true
   app.setAttribute('aria-busy', 'true')
   try {
-    next = await request(g, 2, controller.signal)
+    next = await request(g, 2, { signal: controller.signal })
     if (controller.signal.aborted) return
     if (next.choice < 0) throw Error('当前局面没有可用的 AI 行动。')
   } catch (e) {
@@ -477,7 +477,8 @@ async function ai() {
   busy = false
   if (aiPaused) return render()
   if (!pace().preview) return applyAI(next)
-  playback = { before: previous, next, stage: 'preview' }
+  const route = actionRoute(previous, next)
+  playback = { before: previous, next, route, stage: route.length ? 'plan' : 'preview' }
   if (wideTable?.matches) seat = previous.active
   render()
   const table = app.querySelector('.table-scroll')
@@ -494,9 +495,10 @@ function selectAction(index, origin) {
     seat = s.active
     if (tableChoice?.storage !== action.tile) holdTile(action.tile)
   } else {
-    if (action.preview?.builds) seat = s.active
+    if (action.preview?.builds || phoneTable?.matches) seat = s.active
     if (tableChoice?.type === 'destination' || tableChoice?.type === 'cell') tableChoice = null
   }
+  pickerHidden = false
   pendingAction = { index, origin }
   render()
   app.querySelector('.action-confirmation')?.focus({ preventScroll: true })
@@ -609,30 +611,40 @@ function actionButtons(choices, type) {
   const pickingMethod = type === 'payment'
   const btn = (i) => {
     const a = s.actions[i],
-      t = actionTile(a)
+      t = type === 'replace' ? s.players[s.active].storage[a.discard] : actionTile(a)
     let title = a.label.replace(/ · (?:白)?骰 [1-6].*$/, '')
     let detail = a.die >= 0
       ? `使用 ${s.players[s.active].dice[a.die]} 点骰子`
-      : a.kind === 'buy' ? '花费 2 枚银币' : '不消耗骰子'
+      : a.kind === 'buy' ? '花费 ' + purchasePrice(a) + ' · 不消耗骰子' : '不消耗骰子'
     if (s.effect === 8 && a.kind !== 'hire') detail = `使用白骰 ${s.white} 点`
-    if (a.kind === 'copy') detail = '仅复制效果，终局另计'
-    if (pickingMethod) title = actionNames[a.kind]
+    if (a.kind === 'copy') {
+      title = a.label.replace(/^起重机 · 使用|效果$/g, '')
+      detail = ['', '出售一叠货物', '免费拿取一块建筑', '拿城堡、矿山或知识', '拿船只或牲畜',
+        '获得 4 名工人', '获得 2 枚银币', '免骰建造预备地块', '获得 4 分', `用白骰 ${s.white} 点行动`][a.tile]
+    }
+    if (type === 'replace') {
+      title = t.name
+      detail = `替换预备区第 ${a.discard + 1} 槽`
+    }
+    if (type === 'take') {
+      title = `${a.depot + 1} 号仓 · ${t.name}`
+      detail = s.effect === 8 ? `白骰 ${s.white} 点` : '奖励拿取'
+    }
+    if (pickingMethod) title = a.kind === 'buy' ? '知识 6 · 工人购买' : actionNames[a.kind]
     if (type === 'cell') {
       title = t.name
       detail = `预备区第 ${a.tile + 1} 槽`
     }
-    if (a.workers) detail += ` · 花费 ${a.workers} 名工人`
+    if (a.workers && a.kind !== 'buy') detail += ` · 花费 ${a.workers} 名工人`
     const benefit = outcome(s, a)
-    if (benefit && a.kind !== 'workers') detail += ' · ' + benefit
+    if (!pickingMethod && benefit && !['copy', 'workers'].includes(a.kind) && !['replace', 'take'].includes(type)) detail += ' · ' + benefit
     if (type === 'hint') {
       if (a.preview?.builds) detail += ' · ' + t.desc
       if (a.kind === 'workers') detail += ' · 工人可为后续行动调点'
     }
+    const cmd = type === 'take' ? `depot:${a.depot}:${a.tile}` : pickingMethod ? `pay:${i}` : `play:${i}`
     return (
-      '<button class="choice" data-cmd="' +
-      (pickingMethod ? 'pay:' : 'play:') +
-      i +
-      '">' +
+      `<button class="choice" data-cmd="${cmd}">` +
       (t
         ? '<span class="tile">' + art(t) + '</span>'
         : '<span class="choice-icon">' +
@@ -651,6 +663,7 @@ function actionButtons(choices, type) {
       escape(title) +
       '</strong><small>' +
       escape(detail) +
+      (pickingMethod && benefit ? '<span class="payment-preview"> · ' + escape(benefit) + '</span>' : '') +
       '</small></span>' +
       icon('arrow', 16) +
       '</button>'
@@ -662,6 +675,7 @@ function actionButtons(choices, type) {
   return '<div class="choices">' + sorted.map(btn).join('') + '</div>'
 }
 function clearSelection() {
+  pickerHidden = false
   tableChoice = null
   pendingAction = null
 }
@@ -700,6 +714,7 @@ async function undo(step = false) {
   if (step ? !canUndoStep() : !undoRoundOpen || busy || start < 0) return
   stopAI()
   const config = { ...g, history: g.history.slice(0, start) }
+  config.classicSteps = Math.min(g.classicSteps, start)
   busy = true
   render()
   try {
@@ -735,30 +750,55 @@ function opponentStep(latest) {
   const name = seatName(before.active, g)
   const number = moves.length + (settled ? 0 : 1)
   const round = `第 ${roundNumber(before.phase, before.round)} 轮`
-  const title = entry ? `第 ${number} 步 · ${preview ? '准备行动' : moving ? '执行中' : '行动结果'}` : '选择行动'
-  const cost = info?.cost ? ` · 花费 ${info.cost} 名工人` : ''
-  const dieText = info?.face ? `第 ${info.die + 1} 枚骰子 · ${info.face} 点${cost}`
-    : info?.kind === 'hire' ? '不耗骰子'
-    : entry ? (effectNames[before.effect] ? effectNames[before.effect] + '奖励' : '不耗骰子') : ''
+  const plan = playback?.stage === 'plan'
+  const dice = playback?.stage === 'dice'
+  const step = plan ? '路线预告' : dice ? '选骰' : preview ? '准备行动' : moving ? '执行中' : '行动结果'
+  const title = entry ? `第 ${number} 步 · ${step}` : '选择行动'
   const description = entry ? escape(entry[4].split(' · 骰')[0]) : `本轮骰子 ${player.dice.join(' 点、')} 点`
+  const summary = info?.piece ? description.replace(/（[^）]+）/, '') : description
   const details = []
-  if (info?.slot >= 0) details.push(`放入预备区第 ${info.slot+1} 槽`)
+  if (info?.cost && info.kind !== 'buy' && !settled) details.push(`花费 ${info.cost} 名工人`)
+  if (info && info.die < 0 && !settled) details.push(effectNames[before.effect] ? effectNames[before.effect] + '奖励' : '不耗骰子')
   if (info?.kind === 'place' && info.piece && preview) details.push(escape(info.piece.desc))
   if (settled) {
-    if (entry[3]) details.push(scoreDetail(s, entry))
     const resources = changes([entry], false)
     if (resources) details.push(resources)
     if (s.effect && info.kind !== 'hire') details.push(`触发${effectNames[s.effect]}奖励`)
+    if (entry[3] && info.kind !== 'sell') details.push(scoreDetail(s, entry))
   }
   const nextLabel = settled && s.finished ? '查看终局' : settled && s.active < g.humans ? '开始我的回合'
+    : plan && info.die >= 0 ? '看选骰' : plan || dice ? (info.piece ? '看地块' : '看行动')
     : preview ? '执行这步' : moving ? '看结果' : '下一步'
   return `<div class="table-choice ai-feed ai-${playback?.stage ?? 'intro'}">
     ${moveImage(info)}
-    <div role="status"><small><span class="ai-context">${name} · ${round}　</span>${title}${manualAI ? ' · 已暂停' : ''}</small>
-    <strong>${dieText ? `<span class="ai-die">${dieText}</span><span class="ai-arrow"> → </span>` : ''}${description}${settled && entry[3] ? `　+${entry[3]} 分` : ''}</strong>
-    ${details.length ? `<small>${details.join(' · ')}</small>` : ''}</div>
+    <div role="status">${routeBar(playback)}
+      <div class="ai-detail">
+        <strong title="${description}">${summary}${settled && entry[3] ? `　+${entry[3]} 分` : ''}</strong>
+        <small class="ai-phase"><span class="ai-context">${name} · ${round}　</span>${title}${manualAI ? ' · 已暂停' : ''}</small>
+        ${details.length ? `<small>${details.join(' · ')}</small>` : ''}
+      </div>
+    </div>
     <div class="ai-tools"><button class="primary" data-cmd="next-ai">${nextLabel}</button>
     <button data-cmd="toggle-ai">${manualAI ? '继续自动' : '暂停'}</button></div></div>`
+}
+// Lists need the viewport, while the map and depot targets must stay directly tappable.
+function choicePanel(title, body, canCancel = true) {
+  return `<div class="table-choice picker-trigger">
+    <button class="primary" data-cmd="open-picker" aria-haspopup="dialog">展开 · ${escape(title)}</button>
+    ${canCancel ? '<button data-cmd="cancel-placement">取消</button>' : ''}</div>
+    <dialog class="action-picker" aria-labelledby="picker-title">
+      <div class="modal-head"><h2 id="picker-title">${escape(title)}</h2>
+      <button data-cmd="hide-picker" autofocus>看棋桌</button></div>
+      <div class="picker-body">${body}</div>
+    </dialog>`
+}
+function openPicker() {
+  const picker = app.querySelector('.action-picker')
+  if (!picker?.showModal || picker.open) return
+  pickerHidden = false
+  hideTileTooltip()
+  picker.oncancel = () => { pickerHidden = true }
+  picker.showModal()
 }
 function actionStep(latest) {
   if (undoRoundOpen) {
@@ -776,24 +816,30 @@ function actionStep(latest) {
     return `<div class="table-choice choice-message"><strong role="status">已回到轮初，${seatName(s.active, g)}先行动。</strong><button data-cmd="continue-ai">继续 AI 回合</button></div>`
   if (playback || (!human() && !s.finished)) return opponentStep(latest)
   if (pendingAction && s.actions[pendingAction.index].kind === 'collect')
-    return cargoConfirmation(s, pendingAction.index, busy)
+    return choicePanel('核对装船货物', cargoConfirmation(s, pendingAction.index, busy), false)
   if (pendingAction) return actionConfirmation(s, pendingAction.index, busy)
   if (human() && s.effect === 7 && (!tableChoice || tableChoice.type === 'cargo'))
-    return cargoPicker(s, tableChoice)
+    return choicePanel('选择装船货物', cargoPicker(s, tableChoice), false)
   if (!tableChoice) return ''
-  if (tableChoice.type === 'place' || tableChoice.type === 'destination')
+  const { type, message, list } = tableChoice
+  if (type === 'place')
+    return choicePanel('选择建造地块', placementPicker(s, selected), false)
+  if (type === 'destination')
     return placementPicker(s, selected, tableChoice.storage)
-  const { message, list } = tableChoice
+  if (type === 'replace')
+    return choicePanel('预备区已满 · 选择替换地块', `<p>${escape(message)}</p>` + actionButtons(tableChoice.slotActions, type))
+  if (list)
+    return choicePanel(type === 'copy' ? '起重机 · 选择建筑效果' : message, actionButtons(list, type))
   return `<div class="table-choice" tabindex="-1">
     <div class="choice-message"><strong role="status">${escape(message)}</strong>
-    <button data-cmd="cancel-placement">取消</button></div>
-    ${list ? actionButtons(list, tableChoice.type) : ''}</div>`
+    <button data-cmd="cancel-placement">取消</button></div></div>`
 }
 function chooseOnTable(area, type, message, options = {}) {
+  pickerHidden = false
   pendingAction = null
   tableChoice = { area, type, message, ...options }
+  if (area === 'reserve' || phoneTable?.matches) seat = s.active
   if (area === 'reserve') {
-    seat = s.active
     const choices =
       options.slotActions || indices((a) => a.kind === 'place' && onDice(a))
     tableChoice.reserveTargets = choices.map((i) =>
@@ -805,6 +851,7 @@ function chooseOnTable(area, type, message, options = {}) {
 function showTableChoice(keyboard) {
   const { area, type, list } = tableChoice
   render()
+  if (app.querySelector('.action-picker')?.open) return
   app.querySelector('.table-choice')?.focus({ preventScroll: true })
   if (type === 'place') {
     if (keyboard) app.querySelector('.placement-tile')?.focus({ preventScroll: true })
@@ -842,13 +889,13 @@ function tileAt(
   if (!human()) return inspectTile(t)
   const choices = depotTileActions(s, selected, depot, index, method)
   if (!choices.length) {
-    if (method === 'buy' || (depot === 6 && method !== 'take'))
-      return toast('当前无法购买这块地块。购买需要 2 银币，每回合限购一次。')
-    if (
-      method === 'take' &&
-      depotTileActions(s, selected, depot, index, 'buy').length
-    )
-      return toast('这里可以用 2 银币购买。取消拿取后，再点该地块即可购买。')
+    if (depot === 6 && method !== 'take')
+      return toast('黑市购买需要 2 枚银币，每回合限一次。')
+    if (method === 'buy' || (!s.effect && s.players[s.active].used.every(Boolean)))
+      return toast(s.usedKnowledge6 ? '本回合已使用过知识 6。' : '知识 6 每回合可用 2 名工人购买一块编号货仓的米色建筑。')
+    const [purchase] = depotTileActions(s, selected, depot, index, 'buy')
+    if (method === 'take' && purchase !== undefined)
+      return toast(`这里可以用 ${purchasePrice(s.actions[purchase])}购买。取消拿取后，再点该地块即可购买。`)
     return toast(
       s.effect
         ? '当前奖励无法领取这块地块。'
@@ -862,8 +909,8 @@ function tileAt(
       list: [take, buy],
     })
   if (s.actions[choices[0]].discard >= 0) {
-    const payment =
-      s.actions[choices[0]].kind === 'buy' ? '花 2 银币购买' : '领取'
+    const move = s.actions[choices[0]]
+    const payment = move.kind === 'buy' ? '花 ' + purchasePrice(move) + '购买' : '领取'
     return chooseOnTable(
       'reserve',
       'replace',
@@ -873,10 +920,10 @@ function tileAt(
   }
   selectAction(choices[0], origin)
 }
-function cargoAt(depot, good, other) {
+function cargoAt(depot, good) {
   if (busy || !human()) return
   const options = cargoOptions(s).filter(option =>
-    option.depots.includes(depot) && (other === undefined || option.depots.includes(other)) &&
+    option.depots.includes(depot) &&
     (good === undefined || option.goods[good])).map(option => option.index)
   if (options.length === 1) return selectAction(options[0], `cargo:${depot}`)
   if (options.length)
@@ -953,9 +1000,21 @@ function chooseKind(kind, keyboard) {
   const options = indices((a) => a.kind === kind && onDice(a))
   if (!options.length) return
   if (kind === 'take' || kind === 'buy') {
+    if (kind === 'take' && s.effect) {
+      // A full reserve produces one move per discard for the same piece.
+      // Pick the piece first, then let tileAt ask which slot to replace.
+      const pieces = new Map()
+      for (const index of options) {
+        const { depot, tile } = s.actions[index]
+        pieces.set(`${depot}:${tile}`, index)
+      }
+      return chooseOnTable('market', kind, `${effectNames[s.effect]} · 选择地块`, {
+        list: [...pieces.values()],
+      })
+    }
     const text =
       kind === 'buy'
-        ? '点选要用 2 银币购买的地块。'
+        ? purchaseOptions(s.actions).prompt
         : '点选货仓中的六角地块，收入预备区。'
     return chooseOnTable('market', kind, text, { keyboard })
   }
@@ -1017,13 +1076,14 @@ async function trace(step) {
   const controller = new AbortController()
   traceRequest = controller
   try {
-    const before = await request({ ...g, history: g.history.slice(0, step - 1) }, 0, controller.signal)
+    const before = await request({ ...g, history: g.history.slice(0, step - 1) }, 0, { signal: controller.signal })
     if (controller.signal.aborted) return
     const next = { choice: g.history[step - 1], log: [s.log[step - 1]] }
     const scroll = inspection?.scroll ?? app.querySelector('.table-scroll').scrollTop
-    inspection = { before, next, turn, step, scroll, stage: 'preview' }
+    inspection = { before, next, turn, step, scroll, route: actionRoute(before, next), stage: 'preview' }
     render()
-    if (!wideTable?.matches)
+    if (phoneTable?.matches) app.querySelector('.table-scroll').scrollTop = 0
+    else if (!wideTable?.matches)
       app.querySelector(`[data-view-seat="${turn.id}"]`)?.scrollIntoView({ block: 'nearest' })
   } catch (error) {
     if (!controller.signal.aborted) toast('读取行动失败，' + error.message)
@@ -1054,16 +1114,23 @@ function traceControls() {
   const nav = (move, text) => `<button ${move ? `data-cmd="trace:${move.step}"` : 'disabled'}>${text}</button>`
   return `<div class="table-choice ai-feed ai-trace">
     ${moveImage(entry[5])}
-    <div role="status"><small>回看 · ${seatName(turn.id, g)} · 第 ${roundNumber(turn.phase, turn.round)} 轮 · 第 ${index + 1} / ${moves.length} 步</small>
+    <div role="status">${routeBar(inspection)}<small>回看 · ${seatName(turn.id, g)} · 第 ${roundNumber(turn.phase, turn.round)} 轮 · 第 ${index + 1} / ${moves.length} 步</small>
     <strong>${escape(entry[4])}</strong><small>${changes([entry])}</small></div>
     <div class="ai-tools">${nav(moves[index - 1], '上一步')}${nav(moves[index + 1], '下一步')}
     <button class="primary" data-cmd="leave-trace">返回对局</button></div></div>`
 }
 function history() {
   if (!s) return
+  // On phones the map and market use the space normally occupied by the
+  // estate journals. Keep their per-player records accessible from the menu.
+  const records = phoneTable?.matches && !g.opening
+    ? s.players.map((player, id) => `<div class="player-records">
+        <button data-cmd="player-log:${id}">${seatName(id, g)} · 行动记录</button>
+        <button data-cmd="sales:${id}">已售货物 · ${total(player.sold)} 枚</button></div>`).join('')
+    : ''
   modal(
     '行动记录',
-    s.log.length
+    records + (s.log.length
       ? '<button class="review-entry" data-cmd="replay:' +
           g.history.length +
           '">' +
@@ -1086,7 +1153,7 @@ function history() {
             )
             .join('') +
           '</ol>'
-      : '<p class="notice">本局尚未执行行动。</p>',
+      : '<p class="notice">本局尚未执行行动。</p>'),
   )
 }
 let reviewRequest = 0
@@ -1155,34 +1222,42 @@ async function replay(step) {
       modal('对局回看', '<p>' + escape(e.message) + '</p>')
   }
 }
-function supply(s = displayedState()) {
-  const round = s.round
+async function showPhaseDice() {
+  // The last frame of an AI turn can still show the previous round.
+  const current = playback?.before ?? s
+  const history = g.history.slice(0, current.log.length)
+  const title = `${phases[current.phase - 1]} 阶段 · 后续骰子`
+  modal(title, '<p role="status" class="dice-loading">正在读取本阶段骰子…</p>')
+  const loading = content.querySelector('.dice-loading')
+  try {
+    const { phase, round, rolls } = await request({ ...g, history }, 0, { phaseDice: true })
+    if (!dialog.open || !loading.isConnected) return
+    if (phase !== current.phase || round !== current.round || !rolls)
+      throw Error('当前轮次已变化，请重新查看。')
+    const rows = [current, ...rolls].map(({ round, white, dice }) =>
+      `<tr${dice ? '' : ' aria-current="step"'}><th scope="row">${dice ? round : '本轮'}</th>
+        <td>${die(white, 'mini white-roll')}</td>${(dice ?? current.players.map(p => p.dice)).map((pair, id) =>
+          `<td class="s${id}">${pair.map(face => die(face, 'mini')).join('')}</td>`).join('')}</tr>`).join('')
+    modal(title, `<table class="phase-dice"><thead><tr><th>小轮</th><th>白骰</th>
+      ${current.players.map((_, id) => `<th>${seatName(id, g)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+      <p class="muted">当前为第 ${round} 小轮。白骰决定投货仓号，玩家骰按原顺序显示。AI 不使用预览。</p>
+      <h3>${phases[phase - 1]} 阶段投货</h3>${phaseSupply(current)}`)
+  } catch (error) {
+    if (dialog.open && loading.isConnected) loading.textContent = error.message
+  }
+}
+function supply(s = inspection?.before ?? displayedState()) {
   modal(
     '阶段投货与顺位',
-    '<p>白骰决定本轮货物落入的货仓。阶段内的五枚货物已翻开。</p><div class="supply-line">' +
-      s.phaseGoods
-        .map(
-          (v, i) =>
-            '<div class="' +
-            (i === round - 1 ? 'now' : '') +
-            '"><small>第 ' +
-            (i + 1) +
-            ' 轮</small>' +
-            goodTag(v, 1) +
-            '<small>' +
-            (i < round ? '已投放' : '待投放') +
-            '</small></div>',
-        )
-        .join('') +
-      '</div><p class="context-note">' +
-      die(s.white, 'mini') +
-      ' 本轮白骰将货物送入 ' +
-      s.white +
-      ' 号仓。</p><h3>顺位轨道</h3><p>' +
-      s.track.map((i) => `${seatName(i, g)}（${s.players[i].ships} 格）`).join(' → ') +
-      '</p><h3>本轮行动顺序</h3><p>' +
+    shipTrack(s, g) +
+      `<p class="context-note white-die">${die(s.white, 'mini white-roll')} 本轮白骰将货物送入 ${s.white} 号仓。</p>` +
+      '<h3>本轮行动顺序</h3><p>' +
       s.order.map((i) => seatName(i, g)).join(' → ') +
-      '</p><h3>颜色完成奖励</h3><div class="bonuses">' +
+      `</p><h3>${phases[s.phase - 1]} 阶段投货</h3>` +
+      phaseSupply(s) +
+      (s.round < 5 ? '<button class="preview-rolls" data-cmd="phase-dice">预看本阶段后续骰子 ›</button>'
+        : '<p class="muted">已到本阶段最后一小轮。</p>') +
+      '<h3>颜色完成奖励</h3><div class="bonuses">' +
       colors
         .map((c, j) => {
           const holder = (k) => {
@@ -1417,11 +1492,18 @@ document.addEventListener('click', (e) => {
   const button = e.target.closest('button[data-cmd]')
   if (!button || button.disabled) return
   const [cmd, x, y] = button.dataset.cmd.split(':')
+  if (cmd === 'open-picker') return openPicker()
+  if (cmd === 'hide-picker') {
+    pickerHidden = true
+    app.querySelector('.action-picker')?.close()
+    app.querySelector('[data-cmd="open-picker"]')?.focus({ preventScroll: true })
+    return
+  }
   if (g?.opening && s && (cmd === 'castle' || cmd === 'lock-start'))
     return chooseCastle(cmd, Number(x), Number(y))
   if (cmd === 'trace') return trace(Number(x))
   if (cmd === 'leave-trace') return leaveTrace()
-  if ((inspection || traceRequest) && cmd !== 'jump') {
+  if (inspection || traceRequest) {
     if (!button.closest('.topbar')) return
     leaveTrace()
   }
@@ -1466,22 +1548,6 @@ document.addEventListener('click', (e) => {
   }
   if (!s) return
   switch (cmd) {
-    case 'jump': {
-      const home = human() ? s.active : 0
-      if (!inspection && g.count !== 2 && ['home', 'reserve'].includes(x) && seat !== home) {
-        seat = home
-        render()
-      }
-      const owned = `[data-view-seat="${home}"]`
-      const targets = {
-        home: owned,
-        reserve: owned + ' .estate-stock',
-        market: '.market',
-        others: g.count === 2 ? `[data-view-seat="${1 - home}"]` : '.roster',
-      }
-      app.querySelector(targets[x])?.scrollIntoView({ block: 'start' })
-      break
-    }
     case 'table':
       close()
       app
@@ -1515,17 +1581,18 @@ document.addEventListener('click', (e) => {
     case 'seat': {
       seat = Number(x)
       render()
+      if (g.count === 2 || phoneTable?.matches) {
+        app.querySelector('.table-scroll').scrollTop = 0
+        if (e.detail === 0) app.querySelector(`[data-cmd="seat:${seat}"]`)?.focus({ preventScroll: true })
+        break
+      }
       const estate = document.getElementById('estate-panel')
       const heading = estate
         .querySelector('.panel-head')
         .getBoundingClientRect()
       const table = estate.closest('.table-scroll').getBoundingClientRect()
       if (e.detail === 0) estate.focus({ preventScroll: true })
-      if (
-        heading.top < table.top ||
-        heading.bottom > table.bottom ||
-        window.matchMedia('(max-width: 720px)').matches
-      )
+      if (heading.top < table.top || heading.bottom > table.bottom)
         estate.scrollIntoView({ block: 'start' })
       break
     }
@@ -1575,9 +1642,13 @@ document.addEventListener('click', (e) => {
     case 'cargo':
       cargoAt(Number(x), y === undefined ? undefined : Number(y))
       break
-    case 'route':
-      cargoAt(Number(x), undefined, Number(y))
+    case 'route': {
+      // A single-depot route excludes shipments from adjacent pairs.
+      const list = cargoOptions(s).filter(option => `route:${option.depots.join(':')}` === button.dataset.cmd)
+        .map(option => option.index)
+      if (list.length) chooseOnTable('market', 'cargo', '选择装船货物', { list })
       break
+    }
     case 'sell-good': {
       const index = Number(x)
       if (
@@ -1637,6 +1708,9 @@ document.addEventListener('click', (e) => {
     case 'supply':
       supply()
       break
+    case 'phase-dice':
+      showPhaseDice()
+      break
     case 'retry':
       aiPaused = false
       close()
@@ -1646,6 +1720,11 @@ document.addEventListener('click', (e) => {
 })
 function cancelChoice(keyboard) {
   const origin = pendingAction?.origin
+  if (pendingAction && tableChoice?.type === 'cargo') {
+    pendingAction = null
+    pickerHidden = false
+    return render()
+  }
   const slot = tableChoice?.storage ?? -1
   const fromReserve = tableChoice?.area === 'reserve'
   clearSelection()
@@ -1663,7 +1742,7 @@ function cancelChoice(keyboard) {
   }
 }
 document.addEventListener('keydown', (e) => {
-  if (!s || dialog.open || e.repeat || e.isComposing || e.altKey || e.shiftKey) return
+  if (!s || dialog.open || app.querySelector('.action-picker')?.open || e.repeat || e.isComposing || e.altKey || e.shiftKey) return
   if (inspection || traceRequest) {
     if (e.key === 'Escape') leaveTrace()
     return
@@ -1698,6 +1777,7 @@ app.addEventListener('contextmenu', event => {
 })
 let previousClick
 attachDrag(app, button => {
+  if (lookingUp) return
   if (!human() || busy || undoRoundOpen || previewIndex() !== undefined || seat !== s.active) return
   hideTileTooltip()
   const market = button.hasAttribute('data-forecast')
@@ -1751,4 +1831,4 @@ async function start() {
     unavailable(e)
   }
 }
-start()
+export const ready = start()

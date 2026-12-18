@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 // Explicit versions keep paired experiments independent of the web default.
 const focused = ['--duel-width-pct', '60', '--duel-exploration-pct', '80',
@@ -9,6 +11,9 @@ export const duelPresets = new Map([
   ['v0.4-focused', { version: 'v0.4', label: 'v0.4 适度深搜', flags: ['--duel-deeper', ...focused] }],
   ['v0.8', { version: 'v0.8', label: 'v0.8 知识估值', flags: [] }],
   ['catboost', { version: 'catboost', label: 'CatBoost 树模型', flags: [] }],
+  ['catboost-endgame', { version: 'catboost', label: 'CatBoost 末轮补算', flags: ['--duel-endgame'] }],
+  ['catboost-five', { version: 'catboost', label: 'CatBoost 五轮分差', flags: ['--duel-finale', 'margin'] }],
+  ['catboost-wins', { version: 'catboost', label: 'CatBoost 五轮胜率复核', flags: ['--duel-finale', 'wins'] }],
   ['v0.9', { version: 'v0.9', label: 'v0.9 长线规划', flags: [] }],
   ['v0.9-focused', { version: 'v0.9', label: 'v0.9 长线规划＋适度深搜', flags: focused }],
 ])
@@ -52,6 +57,44 @@ export function engineSnapshot(binary, seed, history, opening, engine, move, tim
     child.stdin.on('error', reject)
     child.stdin.end(input.join(' ') + '\n')
   })
+}
+
+// Pick one completed game per seed without consulting the winner. Replay
+// recorded indices only. Each pair starts before either seat acts in phase 5.
+export async function phaseFiveStarts(binary, dir, count) {
+  const bySeed = new Map()
+  for (const name of await readdir(dir)) {
+    if (!/^game-\d+\.json$/.test(name)) continue
+    const record = JSON.parse(await readFile(join(dir, name), 'utf8'))
+    if (!record.finished) continue
+    const { seed, game } = record
+    if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || game !== Number(name.slice(5, -5)))
+      throw Error(`来源棋谱 ${name} 的种子或局号无效。`)
+    if (!bySeed.has(seed) || game < bySeed.get(seed).game) bySeed.set(seed, record)
+  }
+  if (bySeed.size < count) throw Error(`来源棋谱只有 ${bySeed.size} 个已完赛种子，需要 ${count} 个。`)
+  const starts = []
+  for (const seed of [...bySeed.keys()].sort((a, b) => a - b).slice(0, count)) {
+    const { game, map, castle, castles = [castle, castle], history, seats, scores, roundScores } = bySeed.get(seed)
+    if (!Number.isInteger(map) || map < 1 || map > 9 || !Array.isArray(castles) || castles.length !== 2 ||
+        !castles.every(c => Number.isInteger(c) && c >= 0 && c < 37) ||
+        !Array.isArray(history) || !history.every(i => Number.isSafeInteger(i) && i >= 0) ||
+        !Array.isArray(seats) || seats.length !== 2 || !seats.includes(0) || !seats.includes(1))
+      throw Error(`来源第 ${game} 局的地图、座位或行动记录无效。`)
+    const replay = moves => engineSnapshot(binary, seed, moves, { map, castles }, { level: 2 }, false)
+    const full = await replay(history)
+    const step = full.log.findIndex(([, phase]) => phase === 5)
+    if (!full.finished || step < 1 || seats.some((s, i) => full.players[s].score !== scores?.[i]))
+      throw Error(`来源第 ${game} 局复盘结果不匹配。`)
+    const prefix = history.slice(0, step)
+    const state = await replay(prefix)
+    if (state.phase !== 5 || state.round !== 1 || state.active !== state.order[0] ||
+        state.effect || state.bought || state.usedKnowledge6 || state.players.some(p => p.used.some(Boolean)) ||
+        (roundScores?.[19] && seats.some((s, i) => state.players[s].score !== roundScores[19][i])))
+      throw Error(`来源第 ${game} 局未还原到第五阶段开头。`)
+    starts.push({ seed, opening: { map, castles, firstSeat: full.log[0][0] }, prefix })
+  }
+  return starts
 }
 
 // Pick the random side's site outside the game RNG. Resolve the engine's

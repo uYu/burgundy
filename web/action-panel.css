@@ -380,32 +380,11 @@ body:has(#action-panel) #toast {
   }
 }
 @media (max-width: 720px) {
-  #app:has(> #action-panel) {
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
-  }
-  .table-jumps {
-    grid-row: 2;
-    display: flex;
-    background: #f7f1e5;
-    border-bottom: 1px solid #d7c8b3;
-  }
-  .table-jumps button {
-    flex: 1;
-    min-height: 35px;
-    color: #684135;
-    font-size: 13px;
-  }
-  .table-jumps button:active { background: #ede1cf; }
   body:has(#action-panel) #toast {
     bottom: auto;
     top: 12px;
   }
-  .table-scroll {
-    grid-row: 3;
-    padding-block: 10px max(16px, env(safe-area-inset-bottom));
-  }
   #action-panel {
-    grid-row: 4;
     grid-template: auto auto / 94px minmax(0, 1fr);
     gap: 5px 8px;
     align-content: center;
@@ -511,54 +490,6 @@ body:has(#action-panel) #toast {
 @media (max-width: 355px) {
   #action-step .hint .icon { display: none; }
 }
-@media (max-width: 720px) and (max-height: 480px) and (min-width: 530px) {
-  .topbar .top-inner {
-    display: flex;
-    height: 38px;
-    padding: 0;
-  }
-  .topbar .brand > span:last-child { display: none; }
-  #action-panel { padding-block: 4px; }
-  #action-panel:has(.table-choice) {
-    grid-template: 1fr auto / 96px minmax(0, 1fr);
-  }
-  #action-panel:has(.table-choice) .turn-dice { flex-direction: column; }
-  #action-panel:has(.table-choice) .undo-tools { grid-area: 2 / 1; }
-  #action-step:has(> .table-choice) { grid-area: 1 / 2 / 3 / 3; }
-  #action-step .action-confirmation { grid-template-columns: 1fr auto; }
-  #action-step .confirmation-controls { flex-direction: column; }
-  #action-step .confirmation-art { display: none; }
-  #action-step .moves { display: flex; grid-column: 1 / -1; }
-  #action-step .move .icon { display: none; }
-}
-
-#action-panel .die::after {
-  content: attr(data-face);
-  position: absolute;
-  bottom: -2px;
-  right: -3px;
-  display: grid;
-  place-items: center;
-  min-width: 15px;
-  height: 15px;
-  font: 700 12px/1 var(--sans);
-  color: #483a2e;
-  background: #fff9ed;
-  border: 1px solid #9f8e73;
-  border-radius: 4px;
-}
-#action-panel .chosen .die::before {
-  content: '✓';
-  position: absolute;
-  top: -4px;
-  left: -4px;
-  color: #fff8ec;
-  background: var(--seat-color);
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px var(--ivory);
-  padding: 1px 3px;
-  font: 700 12px/1 var(--sans);
-}
 @media (min-width: 961px) {
   body:has(#action-panel):has(.duel-table) {
     --table-gap: 8px;
@@ -592,9 +523,7 @@ body:has(#action-panel) #toast {
   #action-panel .turn-dice .panel-head { padding: 0 5px 0 0; }
   #action-panel .turn-dice h2 { font-size: 13px; line-height: 1.35; white-space: normal; text-wrap: balance; }
   #action-panel .turn-dice h2 .icon { display: none; }
-  /* Keep all nine pip positions clear of the two corner indicators. */
-  #action-panel .die { width: 40px; height: 34px; padding: 5px 14px 5px 4px; }
-  #action-panel .chosen .die::before { left: auto; right: -3px; }
+  #action-panel .die { width: 34px; height: 34px; padding: 5px; }
   #action-panel .dice-group { gap: 7px; }
   #action-panel .undo-round { margin-inline-start: 8px; color: #65594b; }
   #action-step .action-confirmation {

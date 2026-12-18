@@ -138,6 +138,9 @@ button .icon {
   background: #fffdf8;
   border-bottom: 1px solid var(--line);
 }
+.topbar[inert] button {
+  opacity: .5;
+}
 .top-inner,
 main {
   width: min(var(--table-width), calc(100% - 2 * var(--table-gutter)));
@@ -1090,27 +1093,6 @@ select {
 form .primary {
   margin-top: 10px;
 }
-.supply-line {
-  --goods-size: clamp(39px, 9vw, 52px);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  justify-content: space-between;
-}
-.supply-line > div {
-  padding: 6px;
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-}
-.supply-line .now {
-  background: #efe4ce;
-  border-radius: 4px;
-}
-.supply-line small {
-  font-size: 10px;
-  color: #736650;
-}
 .history {
   list-style: none;
   padding: 0;
@@ -1180,6 +1162,7 @@ form .primary {
   padding: 65px 14px;
   text-align: center;
 }
+.loading p,
 .error-box p {
   margin: 12px;
 }
@@ -1392,33 +1375,7 @@ form .primary {
     font-size: 12px;
   }
 }
-@media (max-width: 570px) {
-  .top-inner {
-    height: auto;
-    display: grid;
-    grid-template: auto 30px / 1fr auto;
-    gap: 0 8px;
-    padding-top: 5px;
-  }
-  .top-inner nav {
-    grid-area: 2 / 1 / 3 / -1;
-    margin: 0;
-    justify-content: space-around;
-  }
-  .top-inner .new-game {
-    grid-area: 1 / 2;
-  }
-}
 @media (max-width: 365px) {
-  .top-inner nav {
-    gap: 7px;
-  }
-  .new-game span {
-    display: none;
-  }
-  .brand small {
-    display: none;
-  }
   .stock {
     gap: 4px;
   }

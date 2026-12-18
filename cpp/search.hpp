@@ -11,6 +11,7 @@ struct Action;
 // Optional depth probes for two-player search. Keep sampling and evaluation
 // policy fixed while varying only the tree and final evaluation horizons.
 enum class DuelHorizon { Default, Tree4, PhaseEnd, Six };
+enum class DuelFinale { Default, Margin, WinReview };
 
 // Deeper action trees only. Keep root coverage and its UCT constant fixed.
 struct DuelTuning {
@@ -34,6 +35,8 @@ struct MctsBudget {
     bool deepActions = false; // v0.4 only, concentrate visits below the root
     bool deeperActions = false; // also search multiple replies to sampled reveals
     DuelTuning tuning{};
+    bool checkLastTurn = false; // F120 experiment: compare extra lines in the final rollout turn
+    DuelFinale finale = DuelFinale::Default; // F120, only during phase five
 };
 
 // Baseline in victory points for the learned residual and its training labels.
@@ -41,6 +44,8 @@ double heuristicPlayerValue(const State& state, int seat);
 
 // Seat 0 minus seat 1, using the long-range estimate at a fresh round.
 double planningMargin(const State& state);
+// Advanced duel projection, including the active CatBoost model, for audits.
+double catBoostMargin(State state);
 
 // Versions apply only to two-player difficulty 2. Paired games specify both versions.
 enum class DuelSearch { V1, V2, V3, V0_4, V0_5, V0_6, V0_7, V0_8, V0_9, CatBoost };
@@ -61,6 +66,7 @@ struct RootTrialStats {
     int shortChoice = -1;
     int finalists = 0;
     int pairedWorlds = 0;
+    int challenger = -1, winsGained = 0, winsLost = 0;
     // Tree actions include the selected root move, excluding all rollout moves.
     long long treeActions = 0;
     long long branchingDecisions = 0; // node has at least two distinct edges
@@ -79,6 +85,7 @@ struct RootTrialStats {
     int thirdRoundPaths = 0;
     int treePhaseEnds = 0;
     int simulatedPhaseEnds = 0;
+    int lastTurnChecks = 0, lastTurnImprovements = 0;
     // Same unit for action and turn trees: only count actual turn boundaries
     // crossed inside the tree, including automatic ends and initiative changes.
     std::vector<int> turnDepthCounts;

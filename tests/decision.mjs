@@ -32,7 +32,7 @@ function example() {
       { kind: 'take', die: 0, depot: 1, workers: 0 },
       { kind: 'take', die: 0, depot: 2, workers: 1 },
       { kind: 'take', die: 1, depot: 4, workers: 0 },
-      { kind: 'buy', die: -1, depot: 0, workers: 0 },
+      { kind: 'buy', die: -1, depot: 0, workers: 2 },
       { kind: 'buy', die: -1, depot: 6, workers: 0 },
     ],
   }
@@ -81,7 +81,7 @@ test('The selected die highlights its own depot and same-number empty cells', ()
   assert.equal(
     a.depots[0].tone,
     'muted',
-    'Independent silver purchase must not look like a die action',
+    'Independent worker purchase must not look like a die action',
   )
   assert.equal(a.depots[6].tone, 'neutral')
   assert.deepEqual(
@@ -133,7 +133,7 @@ test('AI, completed games, spent dice, purchases and bonus actions have distinct
   const purchase = decisionHints(s, 0, true)
   assert.equal(purchase.mode, 'purchase')
   assert.equal(purchase.depots[6].tone, 'ready')
-  assert.equal(purchase.depots[0].tone, 'ready')
+  assert.deepEqual(purchase.depots[0], { tone: 'adjust', sameFace: false, workers: 2 })
   assert.ok(purchase.cells.every((h) => h.tone === 'neutral'))
   s.effect = 7
   s.actions = [{ kind: 'collect', die: -1, depot: 3, depot2: 4, mask: 1 }]
@@ -251,6 +251,7 @@ test('Ship markers use current track rank even on a tie, and supply follows the 
   assert.match(ahead, /class="track-gap">领先 1 格</)
   assert.match(ahead, /class="track-gap">落后 1 格</)
   assert.match(html, /本轮投入 6 号仓/)
+  assert.match(html, /本轮白骰 6 点[^>]*>白骰<span class="die mini white-roll"[^>]*data-face="6"/)
   assert.deepEqual([...html.matchAll(/<span>(\d)号 (已投|本轮|待投)<\/span>/g)].map(m => m.slice(1)), [
     ['4', '已投'], ['3', '已投'], ['5', '本轮'], ['3', '待投'], ['2', '待投'],
   ])
@@ -259,6 +260,23 @@ test('Ship markers use current track rank even on a tie, and supply follows the 
   assert.match(newPhase, /C 阶段投货/)
   assert.match(newPhase, /1号 本轮/)
   assert.doesNotMatch(newPhase, /号 已投/)
+})
+
+test('Compact tables show the white die and a single ship marker per player in live rank order', () => {
+  for (const count of [2, 3, 4]) for (const location of ['market', 'status']) {
+    const s = example()
+    const g = { count, humans: count }
+    s.order = Array.from({ length: count }, (_, id) => id)
+    s.track = [...s.order].reverse()
+    s.players = s.order.map(id => ({ ...s.players[0], ships: id ? 2 : 0 }))
+    Object.assign(s, { white: 4, phase: 1, round: 2, phaseGoods: [1, 2, 3, 4, 5] })
+    const html = hero(s, g, null, '', location) + market(s, 0, true, undefined, g, location)
+    assert.match(html, /class="white-die".*data-face="4"/)
+    assert.match(html, /class="ship-track ship-summary">船轨/)
+    assert.deepEqual([...html.matchAll(/data-ship-seat="(\d)" aria-label="[^"]+，船轨第 (\d+) 格，顺位第 (\d+)"/g)].map(m => m.slice(1).map(Number)),
+      s.track.map((id, rank) => [id, s.players[id].ships, rank + 1]))
+    assert.equal((html.match(/data-ship-seat=/g) || []).length, count)
+  }
 })
 
 test('Depot goods show quantity alone and retain accessible identities while loading', () => {

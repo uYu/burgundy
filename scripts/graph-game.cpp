@@ -90,6 +90,7 @@ void snapshot(const State& s, const std::vector<Action>& moves, const std::vecto
     std::cout << "],\"depots\":";list(s.depots,[](auto& depot){list(depot,[](auto& t){std::cout << tileFace(t);});});
     std::cout << ",\"cargo\":";list(s.depotGoods,[](auto& g){nums(g);});
     std::cout << ",\"global\":";nums(std::vector<int>{s.phase,s.round,s.whiteDie,int(s.effect),s.bought,s.turnIndex});
+    std::cout << ",\"usedKnowledge6\":" << s.usedKnowledge6;
     std::cout << ",\"claims\":";nums(s.bonusClaims);std::cout << ",\"phasegoods\":";nums(s.phaseGoods);
     std::cout << ",\"actions\":";list(moves,[&](const Action& a){ nums(actionKey(s,a)); });
     if (effects) { std::cout << ",\"effects\":"; writeEffects(s,moves,plans,mobility); }
@@ -233,6 +234,13 @@ void annotate(bool plans, bool entities=false, bool mobility=false) {
         s.bought=read(); s.turnIndex=read(); fill(s.bonusClaims);
         for (auto& depot:s.depots) tiles(depot);
         for (auto& cargo:s.depotGoods) fill(cargo);
+        in >> std::ws;
+        if (in.eof()) s.replayClassic6 = true; // archived positions predate worker purchases
+        else {
+            const int used = read();
+            if (used != 0 && used != 1) throw std::runtime_error("invalid knowledge 6 flag");
+            s.usedKnowledge6 = used;
+        }
         std::string extra;
         if (in>>extra || p.map<1 || p.map>9) throw std::runtime_error("invalid public snapshot");
         auto moves=legalActions(s);

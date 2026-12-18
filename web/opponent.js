@@ -2,8 +2,8 @@ import { die, escape, moveBadge, moveImage, roundNumber, seatName } from './view
 import { icon } from './icons.js'
 
 export const speeds = [
-  { name: '观赏', intro: 2000, preview: 4500, moving: 2500, result: 5500 },
-  { name: '标准', intro: 1500, preview: 2000, moving: 1500, result: 3000 },
+  { name: '观赏', intro: 2000, plan: 1400, dice: 1600, preview: 2900, moving: 2500, result: 4100 },
+  { name: '标准', intro: 1500, plan: 800, dice: 950, preview: 1550, moving: 1500, result: 1700 },
   { name: '快速', preview: 0, result: 200 },
   { name: '极速', preview: 0, result: 0 },
 ]

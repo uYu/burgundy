@@ -101,32 +101,19 @@
   z-index: 2;
 }
 .hex.last-built::before { background: #ffcd56; }
-.hex.last-built::after, .hex.ai-target::after {
+.hex.last-built::after {
   position: absolute;
   z-index: 2;
   background: #873112;
   color: white;
   font: 700 11px/16px var(--sans);
-}
-.hex.last-built::after {
   content: '新';
   top: 12%;
   right: 14%;
   width: 16px;
   border-radius: 50%;
 }
-.hexmap .hex.ai-target { background: #8c3117; z-index: 2; }
-.hexmap .hex.ai-target .hex-face { inset: 4px; background: #ffdf8c; }
-.hex.ai-target::after { content: '落点'; inset: 50% 0 auto; transform: translateY(-50%); }
-.ai-source {
-  outline: 3px solid #9b461d;
-  outline-offset: -1px;
-  border-radius: 5px;
-  background: #ffebbc;
-}
-.ai-preview .ai-die { color: #745017; }
 .ai-feed .sold-face { width: 40px; }
-.ai-feed .ai-die { display: inline-block; }
 .ai-feed .ai-tools { flex: none; }
 .ai-feed .ai-tools button { min-height: 38px; }
 .ai-feed .ai-tools button.primary { min-width: 75px; }

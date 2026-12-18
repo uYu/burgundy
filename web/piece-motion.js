@@ -197,7 +197,8 @@ export function animatePieces(app, before, previousState, nextState, action, dur
       goodsFace(action.good),
       true,
       source,
-      ownBoard?.querySelector(`.sold-stacks [data-good="${action.good}"] .good-face`),
+      ownBoard?.querySelector(app.querySelector('.ai-moving') ? '.treasury'
+        : `.sold-stacks [data-good="${action.good}"] .good-face`),
       22,
     )
   } else if (action.kind === 'collect') {

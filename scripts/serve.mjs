@@ -1,10 +1,11 @@
 import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { access, constants, readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { build, root } from './build.mjs'
 
-const binary = build()
+const binary = process.env.BURGUNDY_ENGINE || build()
+await access(binary, constants.X_OK)
 const web = resolve(root, 'web')
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -22,6 +23,8 @@ function queryEngine(body) {
     count,
     seed,
     history,
+    classicSteps = 0,
+    phaseDice = false,
     mode = 0,
     level = 1,
     maps,
@@ -32,8 +35,10 @@ function queryEngine(body) {
     !integer(count, 2, 4) ||
     !integer(seed, 0, 4294967295) ||
     !integer(mode, 0, 2) ||
+    typeof phaseDice !== 'boolean' || (phaseDice && mode !== 0) ||
     !integer(level, 0, 2) ||
     !Array.isArray(history) ||
+    !integer(classicSteps, 0, history.length) ||
     history.length > 2000 ||
     !history.every((n) => integer(n, 0, 100000))
   )
@@ -60,9 +65,11 @@ function queryEngine(body) {
       ' ',
     ) + '\n'
   return new Promise((resolve, reject) => {
+    const args = mode && level === 2 ? ['--budget-ms', '2000'] : []
+    if (classicSteps) args.push('--classic-steps', String(classicSteps))
+    if (phaseDice) args.push('--phase-dice')
     const child = execFile(
-      binary,
-      [],
+      binary, args,
       { timeout: 20000, maxBuffer: 8 * 1024 * 1024 },
       (error, stdout) => {
         if (error) {
@@ -123,11 +130,12 @@ const server = createServer(async (req, res) => {
 })
 const idx = process.argv.indexOf('--port')
 const port = Number(idx >= 0 ? process.argv[idx + 1] : process.env.PORT || 5173)
+const host = process.env.HOST || '127.0.0.1'
 if (!integer(port, 1, 65535)) throw Error('端口无效。')
 server.on('error', (e) => {
   console.error(e.message)
   process.exitCode = 1
 })
-server.listen(port, '127.0.0.1', () =>
-  console.log('勃艮第城堡  http://127.0.0.1:' + port),
+server.listen(port, host, () =>
+  console.log(`勃艮第城堡  http://${host}:${port}`),
 )

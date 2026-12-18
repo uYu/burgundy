@@ -66,6 +66,7 @@ void beginRound(PublicState& s) {
 
 bool endTurn(PublicState& s) {
     s.bought = false;
+    s.usedKnowledge6 = false;
     s.effect = Effect::None;
     if (s.turnIndex + 1 < static_cast<int>(s.order.size())) {
         s.active = s.order[++s.turnIndex];
@@ -95,14 +96,6 @@ bool endTurn(PublicState& s) {
     }
     beginRound(s);
     return true;
-}
-
-bool canBuy(const PublicState& s) {
-    const Player& p = s.players[s.active];
-    if (s.bought || p.silver < 2) return false;
-    if (!s.depots[6].empty()) return true;
-    return p.knowledge[6] && std::any_of(s.depots.begin(), s.depots.begin() + 6,
-                                        [](const auto& depot){ return !depot.empty(); });
 }
 
 bool canHire(const Player& p) { return p.knowledge[28] && p.silver > 0; }
@@ -135,16 +128,17 @@ bool allowedBonusTile(Effect effect, Color color) {
     }
 }
 
-void takeOptions(const PublicState& s, int die, bool purchase, std::vector<Action>& out) {
+void takeOptions(const PublicState& s, int die, std::vector<Action>& out, const Purchases* purchase = nullptr) {
     const Player& p = s.players[s.active];
-    const int start = purchase && !p.knowledge[6] ? 6 : 0;
-    const int end = purchase ? 7 : 6;
+    const int start = purchase && !purchase->numbered() ? 6 : 0;
+    const int end = purchase && purchase->silver ? 7 : 6;
     for (int d = start; d < end; ++d) {
-        int cost = depotWorkerCost(p, die, d);
+        int cost = purchase ? purchase->workerCost(d) : depotWorkerCost(p, die, d);
         if (cost > p.workers) continue;
         for (int t = 0; t < static_cast<int>(s.depots[d].size()); ++t) {
             // Identical inns form one buyable stack at the end of the market.
             if (t && s.depots[d][t].color == Color::Inn && s.depots[d][t-1].color == Color::Inn) continue;
+            if (purchase && !purchase->allows(d, s.depots[d][t])) continue;
             if (!allowedBonusTile(s.effect, s.depots[d][t].color)) continue;
             Action a;
             a.kind = purchase ? Kind::Buy : Kind::Take;
@@ -186,7 +180,7 @@ void saleOptions(const Player& p, int die, std::vector<Action>& out) {
 
 void regularOptions(const PublicState& s, int die, std::vector<Action>& out, const PlacementIndex& sites) {
     const Player& p = s.players[s.active];
-    takeOptions(s, die, false, out);
+    takeOptions(s, die, out);
     placementOptions(p, die, out, sites);
     saleOptions(p, die, out);
     Action recruit;
@@ -297,6 +291,15 @@ PlacementPoints placeTile(PublicState& s, Player& p, const Action& a) {
 }
 
 } // namespace
+
+bool Purchases::available(const PublicState& s) const {
+    if (silver && !s.depots[6].empty()) return true;
+    if (numbered())
+        for (int d = 0; d < 6; ++d)
+            for (const auto& tile : s.depots[d])
+                if (allows(d, tile)) return true;
+    return false;
+}
 
 bool canPlaceTile(const Player& p, const Tile& tile, int cell) {
     if (p.estate[cell] || (tile.color != Color::Inn && board(p.map)[cell].color != tile.color)) return false;
@@ -504,14 +507,16 @@ void legalActions(const PublicState& s, std::vector<Action>& out, const Placemen
         case Effect::Warehouse: saleOptions(p, -1, out); break;
         case Effect::Workshop:
         case Effect::Market:
-        case Effect::Church: takeOptions(s, -1, false, out); break;
-        case Effect::None:
+        case Effect::Church: takeOptions(s, -1, out); break;
+        case Effect::None: {
             for (int die = 0; die < 2; ++die)
                 if (!p.used[die]) regularOptions(s, die, out, sites);
-            if (canBuy(s)) takeOptions(s, -1, true, out);
+            const Purchases purchases(s, s.active);
+            takeOptions(s, -1, out, &purchases);
             if (canHire(p)) out.push_back(Action{Kind::Hire});
             if (p.used[0] && p.used[1]) out.push_back(Action{Kind::End});
             return;
+        }
     }
     out.push_back(Action{Kind::Skip});
 }
@@ -528,7 +533,10 @@ void receiveTile(PublicState& s, const Action& a, const Tile& tile) {
     auto& p = s.players[s.active];
     if (a.discard >= 0) p.storage[a.discard] = tile;
     else p.storage.push_back(tile);
-    if (a.kind == Kind::Buy) { p.silver -= 2; s.bought = true; }
+    if (a.kind == Kind::Buy) {
+        if (a.workers) s.usedKnowledge6 = true;
+        else { p.silver -= 2; s.bought = true; }
+    }
 }
 
 PlacementPoints applyActionEffects(PublicState& s, const Action& a) {
@@ -592,7 +600,8 @@ bool applyBeforeReveal(PublicState& s, const Action& a, ActionReport* report) {
         report->ships += p.ships;
     }
     if (a.kind == Kind::End) return endTurn(s);
-    if (s.effect != Effect::None || !p.used[0] || !p.used[1] || canBuy(s) || canHire(p)) return false;
+    if (s.effect != Effect::None || !p.used[0] || !p.used[1] ||
+        Purchases(s, s.active).available(s) || canHire(p)) return false;
     return endTurn(s);
 }
 
@@ -668,8 +677,8 @@ std::string actionLabel(const State& s, const Action& a) {
         case Kind::Hire: label = "花 1 银币换取 2 名工人"; break;
         case Kind::Buy:
         case Kind::Take:
-            label = (a.kind == Kind::Buy ? "花 2 银币购买" : "领取") + std::string(tileName(s.depots[a.depot][a.tile]))
-                    + "（" + depotName(a.depot) + "）";
+            label = a.kind == Kind::Take ? "领取" : a.workers ? "花 2 名工人购买" : "花 2 银币购买";
+            label += tileName(s.depots[a.depot][a.tile]) + "（" + depotName(a.depot) + "）";
             if (a.discard >= 0) label += "，替换" + std::string(tileName(p.storage[a.discard]));
             break;
         case Kind::Place:
@@ -702,7 +711,7 @@ std::string actionLabel(const State& s, const Action& a) {
     if (a.die >= 0) label += " · 骰 " + std::to_string(p.dice[a.die]);
     if (s.effect == Effect::WhiteCastle && a.kind != Kind::Hire)
         label += " · 白骰 " + std::to_string(s.whiteDie);
-    if (a.workers) label += " · " + std::to_string(a.workers) + " 工人";
+    if (a.workers && a.kind != Kind::Buy) label += " · " + std::to_string(a.workers) + " 工人";
     return label;
 }
 } // namespace burgundy

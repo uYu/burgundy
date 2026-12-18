@@ -41,7 +41,7 @@ inline Ability describe(const Tile& t) {
     if (t.kind == 27 || t.kind == 28) return {R::RulesOnly};
     constexpr std::array<Ability, 15> ongoing{{
         {R::Duplicate}, {R::PerMine}, {R::SaleSilver}, {R::SaleWorkers}, {R::ExtraDepot},
-        {R::BuyFromDepot}, {R::Herd}, {R::PipPerWorker}, {R::DiscountPlace, 1, structures},
+        {R::BuyFromDepot, 1, structures}, {R::Herd}, {R::PipPerWorker}, {R::DiscountPlace, 1, structures},
         {R::DiscountPlace, 1, transport}, {R::DiscountPlace, 1, land}, {R::DiscountTake},
         {R::RecruitSilver}, {R::RecruitWorkers, 2}, {R::SoldTypes, 3}
     }};
@@ -79,7 +79,7 @@ inline Features extract(const PublicState& s, int seat) {
     BuildingCounts built{}, stored{}, offered{};
     std::array<int, 6> missing = board.colorSize, numbered{}, stock{};
     std::array<bool, Geese + 1> animals{}, reserveSpecies{}, marketSpecies{};
-    int mines = 0, repeat = 0, reserveOptions = 0, extraBuys = 0;
+    int mines = 0, repeat = 0, reserveOptions = 0, numberedOptions = 0;
     for (int i = 0; i < 37; ++i) {
         if (!p.estate[i]) continue;
         const auto& t = *p.estate[i];
@@ -101,7 +101,7 @@ inline Features extract(const PublicState& s, int seat) {
             ++reserveOptions;
             if (t.color != Color::Inn) ++stock[static_cast<int>(t.color)];
         } else if (depot != 6) {
-            ++extraBuys;
+            ++numberedOptions;
             ++numbered[static_cast<int>(t.color)];
         }
         if (t.color == Color::Building) ++(reserve ? stored : offered)[t.kind];
@@ -156,7 +156,7 @@ inline Features extract(const PublicState& s, int seat) {
         case R::Silver:
             dst[ImmediateSilver] += n;
             dst[PurchaseUnlocked] += source != 6 && p.silver < 2 && p.silver + n >= 2 &&
-                (!s.depots[6].empty() || (p.knowledge[6] && extraBuys));
+                !s.depots[6].empty();
             break;
         case R::Place:
             dst[PlaceActions] += n;
@@ -168,14 +168,14 @@ inline Features extract(const PublicState& s, int seat) {
         case R::SaleSilver: dst[SilverPerSale] += n; break;
         case R::SaleWorkers: dst[WorkersPerSale] += n; break;
         case R::ExtraDepot: dst[ExtraDepots] += n; break;
-        case R::BuyFromDepot: dst[ExtraBuyOptions] += n * (extraBuys - (source >= 0 && source < 6)); break;
+        case R::BuyFromDepot: dst[ExtraBuyOptions] += n * targets(numbered, target); break;
         case R::Herd: dst[HerdBonus] += n; break;
         case R::PipPerWorker: dst[WorkerPips] += n; break;
         case R::DiscountPlace:
             dst[DiscountedTargets] += n * (targets(stock, target) + targets(numbered, target) -
                 ((target & terrain(t.color)) && source != -2 && source < 6 && fits(t)));
             break;
-        case R::DiscountTake: dst[DiscountedTargets] += n * (extraBuys - (source >= 0 && source < 6)); break;
+        case R::DiscountTake: dst[DiscountedTargets] += n * (numberedOptions - (source >= 0 && source < 6)); break;
         case R::RecruitSilver: dst[RecruitSilver] += n; break;
         case R::RecruitWorkers: dst[RecruitWorkers] += n; break;
         case R::SoldTypes: score(types(p.sold), newSales, saleTypes); break;

@@ -1,0 +1,11 @@
+**
+!cpp/
+!cpp/*.cpp
+!cpp/*.hpp
+!scripts/
+!scripts/build.mjs
+!scripts/serve.mjs
+!web/
+!web/**
+web/monitor.*
+**/.DS_Store

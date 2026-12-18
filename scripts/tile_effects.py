@@ -37,7 +37,7 @@ def printed_traits():
         ('phase-end', 'workers', 'mine', 1, []),
         ('sell', 'silver', 'goods-stack', 2, []), ('sell', 'workers', 'goods-stack', 1, []),
         ('load', 'adjacent-depots', 'shipping', 2, []),
-        ('buy', 'allow-numbered-depots', 'purchase', 1, []),
+        ('buy', 'buy-with-workers', 'purchase', 2, ['building']),
         ('score-herd', 'points', 'matching-animal-tile', 1, []),
         ('adjust-die', 'pips', 'worker', 2, []),
         ('place', 'free-pip', 'placement', 1, ['building']),
@@ -78,6 +78,8 @@ def annotate_game(engine, rows, plans=False, entities=False, mobility=False):
             fields.extend([len(depot), *depot])
         for cargo in row['cargo']:
             fields.extend(cargo)
+        if 'usedKnowledge6' in row:
+            fields.append(row['usedKnowledge6'])
         lines.append(' '.join(map(str, fields)))
     mode = 'annotate-entities' if entities else ('annotate-plans' if plans else 'annotate')
     if mobility:

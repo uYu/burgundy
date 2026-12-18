@@ -9,6 +9,7 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23702c3e' d='M3 2h34v23L20 38 3 25z'/%3E%3Cpath fill='%23f4db9b' d='M10 10h4v4h4v-4h4v4h4v-4h4v9h-3v9h-5v-6h-4v6h-5v-9h-3z'/%3E%3C/svg%3E"
     />
+    <link rel="modulepreload" href="app.js" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="estate.css" />
     <link rel="stylesheet" href="dice.css" />
@@ -21,20 +22,20 @@
     <link rel="stylesheet" href="duel.css" />
     <link rel="stylesheet" href="opponent.css" />
     <link rel="stylesheet" href="opening.css" />
-    <script type="module" src="app.js"></script>
+    <link rel="stylesheet" href="responsive.css" />
   </head>
   <body>
-    <header class="topbar">
+    <header class="topbar" inert>
       <div class="top-inner">
         <a class="brand" href="./" aria-label="勃艮第城堡棋桌"
           ><span id="brand-mark"></span
           ><span>勃艮第城堡<small>THE CASTLES OF BURGUNDY</small></span></a
         >
         <nav aria-label="棋桌导航">
-          <button data-cmd="table" class="nav-current" aria-current="page">对局棋桌</button
-          ><button data-cmd="history">行动记录</button
-          ><button data-cmd="rules">规则手册</button
-          ><button data-cmd="settings">操作设置</button>
+          <button data-cmd="table" class="nav-current" aria-current="page" aria-label="对局棋桌"><span>对局</span>棋桌</button>
+          <button data-cmd="history" aria-label="行动记录"><span>行动</span>记录</button>
+          <button data-cmd="rules" aria-label="规则手册">规则<span>手册</span></button>
+          <button data-cmd="settings" aria-label="操作设置"><span>操作</span>设置</button>
         </nav>
         <button class="new-game" data-cmd="new">
           <span aria-hidden="true">＋</span> 新对局
@@ -42,7 +43,10 @@
       </div>
     </header>
     <main id="app" aria-busy="true">
-      <div class="loading">正在摆设棋桌…</div>
+      <div class="loading" role="status">
+        <p><noscript>请启用 JavaScript 后刷新页面。</noscript></p>
+        <div hidden><button class="primary">重新加载</button></div>
+      </div>
     </main>
     <div id="tile-tooltip" role="tooltip" hidden>
       <span class="tile" aria-hidden="true"></span>
@@ -56,5 +60,30 @@
       <div id="dialog-content"></div>
     </dialog>
     <div id="toast" role="status"></div>
+    <script type="module">
+      // Keep recovery independent of the game modules and their click handlers.
+      const app = document.querySelector('#app')
+      const message = app.querySelector('.loading p')
+      const retry = app.querySelector('.loading button')
+      message.textContent = '正在摆设棋桌…'
+      retry.onclick = () => location.reload()
+
+      function offerRetry(text) {
+        if (!message.isConnected) return
+        app.setAttribute('aria-busy', 'false')
+        message.textContent = text
+        retry.parentElement.hidden = false
+      }
+
+      const slow = setTimeout(() => offerRetry('棋桌加载较慢，可以继续等待或重新加载。'), 8000)
+      import('./app.js')
+        .then(game => game.ready)
+        .then(() => document.querySelector('.topbar').removeAttribute('inert'))
+        .catch(error => {
+          console.error('棋桌启动失败', error)
+          offerRetry('棋桌启动失败，请检查游戏服务后重新加载。')
+        })
+        .finally(() => clearTimeout(slow))
+    </script>
   </body>
 </html>

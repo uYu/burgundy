@@ -4,13 +4,14 @@ import { access, constants, mkdir, readFile, rename, writeFile } from 'node:fs/p
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { build } from './build.mjs'
-import { castleOpening, duelPresets, engineSnapshot, openingFor, scoreboardPosition, seatsFor } from './duel-utils.mjs'
+import { castleOpening, duelPresets, engineSnapshot, openingFor, phaseFiveStarts, scoreboardPosition, seatsFor } from './duel-utils.mjs'
 
 const { values } = parseArgs({ options: {
   dir: { type: 'string' },
   match: { type: 'string', default: 'v0.4-budgets' },
   games: { type: 'string', default: '50' },
-  'first-seed': { type: 'string', default: '140001' },
+  'first-seed': { type: 'string' },
+  'phase-five-from': { type: 'string' },
   'left-engine': { type: 'string' },
   'right-engine': { type: 'string' },
   'left-label': { type: 'string' },
@@ -21,7 +22,7 @@ const { values } = parseArgs({ options: {
 } })
 if (!values.dir) throw Error('请指定 --dir 保存换座赛棋谱与实时比分。')
 const dir = resolve(values.dir)
-const totalGames = Number(values.games), firstSeed = Number(values['first-seed']), jobs = Number(values.jobs)
+const totalGames = Number(values.games), firstSeed = Number(values['first-seed'] ?? '140001'), jobs = Number(values.jobs)
 if (!Number.isSafeInteger(totalGames) || totalGames < 2 || totalGames % 2 !== 0 ||
     !Number.isSafeInteger(firstSeed) || firstSeed < 0 || firstSeed + totalGames / 2 - 1 > 0xffffffff ||
     !Number.isInteger(jobs) || jobs < 1 || jobs > availableParallelism()) throw Error('局数、种子或并发数无效。')
@@ -32,6 +33,9 @@ const knowledgeBudgets = values.match === 'v0.8-2s-vs-v0.4-deeper-1s'
 const pair = (knowledgeBudgets ? 'v0.8-vs-v0.4-deeper' : values.match).split('-vs-')
 const presets = pair.length === 2 && pair.every(name => duelPresets.has(name))
   ? pair.map(name => duelPresets.get(name)) : null
+const source = values['phase-five-from'] === undefined ? undefined : resolve(values['phase-five-from'])
+if (source && (!presets || knowledgeBudgets || source === dir || values['first-seed'] !== undefined))
+  throw Error('--phase-five-from 仅适用于预设对赛，须使用独立输出目录且不能指定 --first-seed。')
 const bothExperts = expertBudgets || Boolean(presets)
 const bothDeeper = compareCastles || bothExperts
 const deepMatch = /^v0\.4-(deep|deeper)-([12])s-vs-v0\.4$/.exec(values.match)
@@ -65,7 +69,6 @@ const labels = external ? names : presets ? presets.map(p => p.label) :
   compareTurns ? ['整回合', '逐动作'] : deepMatch ? [depthLabel, 'v0.4 基线'] : versions
 const players = labels.map((label, i) => `${label} · ${simulations ? simulations + ' 次' : budgets[i] / 1000 + ' 秒'}`)
 const recordSearch = Boolean(compareTurns || deepMatch || bothDeeper)
-// Mirror the depth probe: both sides may search up to four rounds.
 // Each real action gets its own clock, including follow-up decisions.
 const engines = versions.map((version, i) => ({
   level: 2,
@@ -79,17 +82,21 @@ const engines = versions.map((version, i) => ({
     ...(simulations ? ['--fixed-simulations', String(simulations)] : ['--budget-ms', String(budgets[i])]),
   ],
 }))
+const starts = source && await phaseFiveStarts(binary, source, totalGames / 2)
+const finale = presets?.some(p => p.flags.includes('--duel-finale'))
 const settings = {
   version: versions[0], ...(compareVersions && { opponentVersion: versions[1] }),
   leftSha256: external ? sha256(binaries[0]) : undefined,
   rightSha256: external ? sha256(binaries[1]) : undefined,
   leftLabel: names[0], rightLabel: names[1],
-  tuning: presets && pair.some(name => name.endsWith('-focused'))
+  tuning: presets && (finale || pair.some(name => name.endsWith('-focused') || name.endsWith('-endgame')))
     ? presets.map(p => p.flags.join(' ')).join(' / ') : undefined,
   searchUnit: bothDeeper ? 'deeper-action' : compareTurns ? 'turn' : deepMatch ? `${deepMatch[1]}-action` : undefined,
-  horizon: recordSearch ? 'tree4' : undefined,
-  castleMatch: bothExperts ? 'expert-vs-expert' : compareCastles ? 'expert-vs-random' : undefined,
-  firstSeed, totalGames, simulations, mapMode: 'random',
+  horizon: finale ? 'phase-five' : recordSearch ? 'tree4' : undefined,
+  castleMatch: starts ? 'recorded' : bothExperts ? 'expert-vs-expert' : compareCastles ? 'expert-vs-random' : undefined,
+  firstSeed: starts?.[0].seed ?? firstSeed, totalGames, simulations, mapMode: starts ? 'recorded' : 'random',
+  phaseFiveFrom: source,
+  prefixHash: starts && createHash('sha256').update(JSON.stringify(starts)).digest('hex'),
   ...(!simulations && { budgetMs: budgets[0], opponentBudgetMs: budgets[1] }),
 }
 const manifest = { ...settings, players, jobs }
@@ -126,25 +133,30 @@ async function freeze(side, bytes) {
   return file
 }
 const programs = external ? [await freeze('left', binaries[0]), await freeze('right', binaries[1])] : [binary, binary]
-const { boards } = await engineSnapshot(programs[0], firstSeed, [], {}, engines[0], false)
+const boards = starts ? null : (await engineSnapshot(programs[0], firstSeed, [], {}, engines[0], false)).boards
 const wins = [0, 0]
 let nextGame = 1, failure
 async function play(game) {
-  const seed = firstSeed + Math.floor((game - 1) / 2)
+  const index = Math.floor((game - 1) / 2)
+  const recorded = starts?.[index]
+  const seed = recorded?.seed ?? firstSeed + index
+  const prefix = recorded?.prefix ?? []
   const seats = seatsFor(game)
   const shared = openingFor(seed, boards, firstSeed)
-  const opening = bothDeeper ? await castleOpening(programs[0], seed, shared, bothExperts ? 'both' : seats[0]) : shared
+  const opening = recorded?.opening ?? (bothDeeper ? await castleOpening(programs[0], seed, shared, bothExperts ? 'both' : seats[0]) : shared)
   const file = `game-${String(game).padStart(3, '0')}.json`
   const saved = await load(file)
   if (saved && (!previous || saved.game !== game || saved.seed !== seed ||
       saved.map !== opening.map || saved.castle !== opening.castle ||
       saved.firstSeat !== opening.firstSeat || JSON.stringify(saved.castles) !== JSON.stringify(opening.castles) ||
-      !Array.isArray(saved.history) ||
+      !Array.isArray(saved.history) || prefix.some((move, i) => saved.history[i] !== move) ||
       saved.history.length !== saved.steps)) throw Error(`第 ${game} 局存档不匹配。`)
-  const history = saved?.history ?? []
-  const times = saved?.times ?? []
-  const searches = recordSearch ? saved?.searches ?? [] : undefined
-  if (searches && searches.length !== history.length) throw Error(`第 ${game} 局的搜索统计与棋谱不匹配。`)
+  const history = saved?.history ?? prefix.slice()
+  // Keep step indices aligned. Replayed history did not use either engine's budget.
+  const times = saved?.times ?? Array(prefix.length).fill(null)
+  const searches = recordSearch ? saved?.searches ?? Array(prefix.length).fill(null) : undefined
+  if (times.length !== history.length || (searches && searches.length !== history.length))
+    throw Error(`第 ${game} 局的搜索统计与棋谱不匹配。`)
   let state = await engineSnapshot(programs[0], seed, history, opening, engines[0], false)
   let side = 0
   while (true) {
@@ -156,7 +168,8 @@ async function play(game) {
     }
     const position = scoreboardPosition(state, game, seed, seats, players)
     const winner = state.finished ? seats.indexOf(state.ranking[0]) : undefined
-    await persist(file, { ...position, ...opening, winner, history, times, searches })
+    if (recorded && history.length === prefix.length) position.lastMove = ''
+    await persist(file, { ...position, ...opening, winner, prefixLength: recorded?.prefix.length, history, times, searches })
     if (state.finished) {
       wins[winner]++
       console.log(`第 ${game} 局 ${position.scores.join(' ∶ ')}　大局 ${wins.join(' ∶ ')}`)
@@ -171,12 +184,14 @@ async function play(game) {
     if (searches) {
       const { elapsedUs, simulations, turnPlan, treeActions, branchingDecisions, turnDepthCounts, opponentTurnPaths,
         nextRoundPaths, nextRoundTurnDepthCounts, thirdRoundPaths, rootMoves, rootVisited,
-        firstReplays, nextRoundCompared } = state.searchStats
+        firstReplays, nextRoundCompared, lastTurnChecks, lastTurnImprovements,
+        shortChoice, challenger, pairedWorlds, winsGained, winsLost } = state.searchStats
       if (simulations && (compareTurns && position.active === 0 ? turnPlan[0] !== state.choice : turnPlan.length > 0))
         throw Error(`第 ${game} 局搜索单位与座位不匹配。`)
       searches.push({ side: position.active, elapsedUs, simulations, treeActions, branchingDecisions, turnDepthCounts,
         opponentTurnPaths, nextRoundPaths, nextRoundTurnDepthCounts, thirdRoundPaths,
-        rootMoves, rootVisited, firstReplays, nextRoundCompared })
+        rootMoves, rootVisited, firstReplays, nextRoundCompared, lastTurnChecks, lastTurnImprovements,
+        shortChoice, challenger, pairedWorlds, winsGained, winsLost })
     }
     history.push(state.choice)
     times.push(Math.round(performance.now() - start))

@@ -166,39 +166,10 @@ body:has(.docked) .new-game { padding-block: 4px; border-color: #a08661; }
 }
 .docked .turn-dice .die i, #action-panel .roll-summary .die i { width: calc(.128 * var(--roll-size)); height: calc(.128 * var(--roll-size)); }
 .docked .turn-dice .die-state { display: none; }
-.docked .resting-dice .die::after {
-  content: attr(data-face);
-  position: absolute;
-  bottom: 1px;
-  right: 2px;
-  color: white;
-  font: bold calc(17 * var(--unit))/1 var(--sans);
-  text-shadow: 0 1px 2px #282016;
-}
-.docked .die-btn:enabled:hover .die { outline: 2px solid #b88f56; outline-offset: 1px; }
-.docked .chosen .die::before {
-  content: '✓';
-  position: absolute;
-  top: -6px;
-  right: -5px;
-  color: white;
-  background: #ae740f;
-  font: bold calc(17 * var(--unit))/1.28 var(--sans);
-  border-radius: 50%;
-  width: calc(22 * var(--unit));
-  box-shadow: 0 0 0 2px #fffbf1, 0 3px 4px #492a1855;
-}
-.docked .spent .die { opacity: .5; filter: grayscale(.6); }
-.docked .spent:not(.chosen) .die::after {
-  content: '已用';
-  position: absolute;
-  inset: 50% 0 auto;
-  transform: translateY(-50%);
-  font: 650 12px/1.5 var(--sans);
-  background: #38241f;
-  color: white;
-  text-align: center;
-}
+/* Keep the entire face clear, including the two corner pips on a two. */
+.docked .die-btn:not(.chosen):enabled:hover .die { outline: 2px solid #b88f56; outline-offset: 1px; }
+.docked .chosen .die { outline: 3px solid #ae740f; }
+.docked .spent:not(.chosen) .die { opacity: .6; filter: grayscale(1); border-style: dashed; }
 
 /* Open spaces retain the tile hue, with a number and a terrain symbol. */
 .docked .estate .map {
@@ -366,7 +337,6 @@ body:has(.docked) .new-game { padding-block: 4px; border-color: #a08661; }
   border-left: 1px solid #ae946f;
   padding-inline-start: calc(16 * var(--unit));
 }
-#action-panel .roll-summary .die::after { content: none; }
 #app:has(.docked) #action-step .moves {
   grid-column: 2;
   gap: calc(19 * var(--unit));

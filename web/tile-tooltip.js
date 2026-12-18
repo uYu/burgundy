@@ -31,13 +31,13 @@ export function visibleRect(element, area) {
   return rect.left < rect.right && rect.top < rect.bottom ? rect : null
 }
 
-export function attachTileTooltip(app, tooltip, previewMarket) {
+export function attachTileTooltip(app, tooltip, previewMarket, onLookup) {
   const building = tooltip.querySelector('.tile')
   const name = tooltip.querySelector('strong')
   const label = tooltip.querySelector('small')
   const effect = tooltip.querySelector('p')
   const note = tooltip.querySelector('.forecast-note')
-  let anchor = null
+  let anchor = null, lookup
   let reset, timer, touched
 
   function hide() {
@@ -45,7 +45,17 @@ export function attachTileTooltip(app, tooltip, previewMarket) {
     reset?.()
     reset = null
     tooltip.hidden = true
+    anchor?.classList.remove('reading-tile')
     anchor = null
+  }
+
+  function exitLookup() {
+    hide()
+    if (!lookup) return
+    lookup.setAttribute('aria-pressed', 'false')
+    lookup.querySelector('span').textContent = '查地块'
+    lookup = null
+    onLookup(false)
   }
 
   function position() {
@@ -61,7 +71,13 @@ export function attachTileTooltip(app, tooltip, previewMarket) {
     const bottom = area.bottom - height - margin
     let left = (bounds.left + bounds.right - width) / 2
     let top = bounds.bottom
-    if (bounds.top - height >= area.top + margin) top = bounds.top - height
+    // In lookup mode keep the other market tiles and the exit button tappable.
+    const market = lookup && anchor.closest('.market')?.getBoundingClientRect()
+    if (market && market.top - height >= area.top + margin) top = market.top - height
+    else if (market && market.left - width - margin >= area.left + margin) {
+      left = market.left - width - margin
+      top = (bounds.top + bounds.bottom - height) / 2
+    } else if (bounds.top - height >= area.top + margin) top = bounds.top - height
     else if (top > bottom) {
       const east = bounds.right + margin
       const west = bounds.left - width - margin
@@ -70,17 +86,24 @@ export function attachTileTooltip(app, tooltip, previewMarket) {
         top = (bounds.top + bounds.bottom - height) / 2
       }
     }
+    if (lookup) {
+      const button = lookup.getBoundingClientRect()
+      if (top < button.bottom && top + height > button.top && left + width > button.left && left < button.right)
+        top = button.top - height >= area.top + margin ? button.top - height : button.bottom
+    }
     tooltip.style.left = Math.max(area.left + margin, Math.min(left, right)) + 'px'
     tooltip.style.top = Math.max(area.top + margin, Math.min(top, bottom)) + 'px'
   }
 
-  function show(tile) {
+  function show(tile, pinned = false) {
     if (!tile || tile === anchor) return
     if (tile.hasAttribute('data-build') && tile.closest('.forecast, .pending-target')) return
     hide()
     anchor = tile
+    if (pinned) tile.classList.add('reading-tile')
     const kind = Number(tile.dataset.scoringBuilding)
-    building.innerHTML = kind ? art({ color: 4, kind }) : ''
+    building.innerHTML = kind ? art({ color: 4, kind }) :
+      pinned ? tile.querySelector('.tile')?.innerHTML || '' : ''
     name.textContent = tile.dataset.tileName
     label.textContent = tile.hasAttribute('data-build') ? '建造预览'
       : kind ? '建筑计分'
@@ -92,23 +115,45 @@ export function attachTileTooltip(app, tooltip, previewMarket) {
     position()
   }
 
-  app.addEventListener('pointerover', (e) => {
-    if (e.pointerType !== 'touch') show(e.target.closest('[data-tile-name]'))
+  // Repainting an AI step under a stationary mouse also fires pointerover.
+  app.addEventListener('pointermove', (e) => {
+    if (!lookup && !e.buttons && e.pointerType !== 'touch') show(e.target.closest('[data-tile-name]'))
   })
   app.addEventListener('pointerdown', (event) => {
     touched = null
     clearTimeout(timer)
-    if (event.pointerType !== 'touch') return
+    if (event.pointerType !== 'touch' || lookup) return
     hide()
     const tile = event.target.closest('[data-tile-name]')
     if (tile) timer = setTimeout(() => {
-      show(tile)
+      show(tile, true)
       touched = tile
     }, 450)
   })
   app.addEventListener('pointercancel', hide)
   app.addEventListener('pointerup', () => clearTimeout(timer))
   app.addEventListener('click', (event) => {
+    const toggle = event.target.closest('.lookup')
+    if (toggle) {
+      event.stopImmediatePropagation()
+      if (lookup) return exitLookup()
+      hide()
+      lookup = toggle
+      lookup.setAttribute('aria-pressed', 'true')
+      lookup.querySelector('span').textContent = '退出查看'
+      onLookup(true)
+      return
+    }
+    if (lookup) {
+      const tile = event.target.closest('[data-tile-name]')
+      if (tile || event.target.closest('.hex, .reserve-space')) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (!tile || tile === anchor) return hide()
+        return show(tile, true)
+      }
+      exitLookup()
+    }
     if (touched?.contains(event.target)) {
       event.preventDefault()
       event.stopPropagation()
@@ -118,6 +163,7 @@ export function attachTileTooltip(app, tooltip, previewMarket) {
   app.addEventListener('pointerout', (e) => {
     if (
       anchor &&
+      !lookup &&
       e.pointerType !== 'touch' &&
       !anchor.contains(e.relatedTarget)
     ) {
@@ -125,18 +171,20 @@ export function attachTileTooltip(app, tooltip, previewMarket) {
     }
   })
   app.addEventListener('focusin', (e) => {
-    if (e.target.matches(':focus-visible'))
+    if (!lookup && e.target.matches(':focus-visible'))
       show(e.target.closest('[data-tile-name]'))
   })
-  app.addEventListener('focusout', hide)
+  app.addEventListener('focusout', () => { if (!lookup) hide() })
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') hide()
+    if (e.key !== 'Escape') return
+    if (lookup) e.stopImmediatePropagation()
+    exitLookup()
   })
   window.addEventListener('blur', hide)
   window.addEventListener(
     'scroll',
     () => {
-      if (anchor?.matches(':focus-visible')) {
+      if (anchor && (lookup || anchor.matches(':focus-visible'))) {
         position()
         return
       }
@@ -145,5 +193,5 @@ export function attachTileTooltip(app, tooltip, previewMarket) {
     true,
   )
   window.addEventListener('resize', hide)
-  return hide
+  return exitLookup
 }

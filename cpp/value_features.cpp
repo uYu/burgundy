@@ -61,7 +61,7 @@ ValueFeatures valueFeatures(const State& s, int seat) {
         std::find(s.order.begin() + s.turnIndex, s.order.end(), seat) != s.order.end();
     const bool active = !s.finished && s.active == seat;
     const std::array<bool, 2> die{turnLeft && !p.used[0], turnLeft && !p.used[1]};
-    const bool purchase = turnLeft && (!active || !s.bought) && p.silver >= 2;
+    const Purchases purchases(s, seat);
     const bool bonusPlace = active && (s.effect == Effect::Castle || s.effect == Effect::CityHall);
 
     f[FutureRounds] = roundsLeft / 24.f;
@@ -69,7 +69,7 @@ ValueFeatures valueFeatures(const State& s, int seat) {
     f[DiceLeft] = (int(die[0]) + int(die[1])) / 2.f;
     f[ActiveTurn] = active;
     f[FirstNextRound] = trackOrder(s).front() == seat;
-    f[PurchaseAvailable] = purchase;
+    f[PurchaseAvailable] = turnLeft && purchases.available(s);
     f[WorkersHeld] = p.workers / 6.f;
     f[SilverHeld] = p.silver / 6.f;
     f[GoodsHeld] = std::accumulate(p.goods.begin(), p.goods.end(), 0) / 10.f;
@@ -164,7 +164,6 @@ ValueFeatures valueFeatures(const State& s, int seat) {
     }
 
     for (int depot = 0; depot < 7; ++depot) {
-        const bool buy = purchase && (depot == 6 || p.knowledge[6]);
         std::array<int, 2> takeCost{1000, 1000};
         for (int d = 0; d < 2; ++d) {
             if (depot < 6 && die[d]) takeCost[d] = depotWorkerCost(p, d, depot);
@@ -176,9 +175,10 @@ ValueFeatures valueFeatures(const State& s, int seat) {
             const Sites& option = sites[siteType(t)];
             if (!option.open) continue;
             f[MarketFits] += 1.f / 16;
+            const bool buy = turnLeft && purchases.allows(depot, t);
             if (buy || std::min(takeCost[0], takeCost[1]) <= p.workers) f[MarketAffordable] += 1.f / 16;
             int cost = std::min(takeCost[0] + option.minCost[1], takeCost[1] + option.minCost[0]);
-            if (buy) cost = std::min(cost, std::min(option.minCost[0], option.minCost[1]));
+            if (buy) cost = std::min(cost, purchases.workerCost(depot) + std::min(option.minCost[0], option.minCost[1]));
             if (cost <= p.workers) f[TakeAndBuild] += 1.f / 16;
             // Long-term potential from the visible supply. MarketAffordable
             // and TakeAndBuild separately encode this roll's worker costs.

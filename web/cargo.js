@@ -56,8 +56,8 @@ export function cargoPicker(state, selection) {
   return `<section class="table-choice cargo-picker" tabindex="-1">
     <div><strong>装船 · 已存 ${typeCount(held)} / 3 种</strong> <span>${describe(held) || '暂无存货'}</span>
       <small>${prompt}</small></div>
-    <div class="cargo-options">${choices}</div>
     ${selection ? '<button class="cargo-change" data-cmd="cancel-placement">重选货仓</button>' : ''}
+    <div class="cargo-options">${choices}</div>
   </section>`
 }
 
@@ -69,10 +69,11 @@ export function cargoConfirmation(state, index, busy) {
     const take = source.map((count, good) => mask & (1 << good) ? count : 0)
     const left = describe(source.map((count, good) => count - take[good]))
     return `<span>${depot + 1} 号仓取 ${describe(take)}${left ? `，留下 ${left}` : ''}</span>`
-  }).join(' · ')
+  }).join('')
   const disabled = busy ? ' disabled' : ''
   return `<section class="table-choice action-confirmation cargo-confirmation" tabindex="-1">
-    <div role="status"><strong>${mask ? `装船 ${total(goods)} 枚 · ${details}` : '空船返航 · 本次不拿货'}</strong>
+    <div role="status"><strong>${mask ? `装船 ${total(goods)} 枚` : '空船返航 · 本次不拿货'}</strong>
+    ${mask ? `<div class="cargo-breakdown">${details}</div>` : ''}
     <small>装船后 ${typeCount(after)} / 3 种 · ${describe(after) || '暂无存货'}</small></div>
     <div class="confirmation-controls">
       <button class="primary" data-cmd="confirm-action"${disabled}>${mask ? '确认装船' : '确认空船返航'}</button>

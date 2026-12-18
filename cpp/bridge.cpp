@@ -172,7 +172,8 @@ void play(State& s, const std::vector<Action>& choices, int index, std::vector<E
 void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int choice,
               const RootTrialStats* stats, long long elapsedUs, int catalogSize) {
     o << "{\"choice\":" << choice << ",\"phase\":" << s.phase << ",\"round\":" << s.round << ",\"active\":" << s.active
-      << ",\"finished\":" << (s.finished?"true":"false") << ",\"bought\":" << s.bought << ",\"effect\":" << int(s.effect) << ",\"white\":" << s.whiteDie;
+      << ",\"finished\":" << (s.finished?"true":"false") << ",\"bought\":" << s.bought << ",\"usedKnowledge6\":" << s.usedKnowledge6
+      << ",\"effect\":" << int(s.effect) << ",\"white\":" << s.whiteDie;
     o << ",\"order\":"; numbers(o,s.order);
     o << ",\"track\":"; numbers(o,trackOrder(s));
     o << ",\"phaseGoods\":"; numbers(o,s.phaseGoods);
@@ -230,6 +231,10 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
           << ",\"reusedReveals\":" << stats->reusedReveals << ",\"nextRoundForced\":" << stats->nextRoundForced
           << ",\"nextRoundNewMoves\":" << stats->nextRoundNewMoves << ",\"thirdRoundPaths\":" << stats->thirdRoundPaths
           << ",\"treePhaseEnds\":" << stats->treePhaseEnds << ",\"simulatedPhaseEnds\":" << stats->simulatedPhaseEnds
+          << ",\"lastTurnChecks\":" << stats->lastTurnChecks << ",\"lastTurnImprovements\":" << stats->lastTurnImprovements
+          << ",\"shortChoice\":" << stats->shortChoice << ",\"challenger\":" << stats->challenger
+          << ",\"pairedWorlds\":" << stats->pairedWorlds << ",\"winsGained\":" << stats->winsGained
+          << ",\"winsLost\":" << stats->winsLost
           << ",\"nextRoundDepthCounts\":";
         numbers(o, stats->nextRoundDepthCounts);
         o << ",\"turnDepthCounts\":";
@@ -244,16 +249,43 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
 }
 }
 
+// Within a phase, only revealRound consumes the game RNG. Never advance
+// the live state or pass future rolls to the search or normal snapshot.
+static void phaseDice(std::ostream& out, State preview) {
+    out << "{\"phase\":" << preview.phase << ",\"round\":" << preview.round << ",\"rolls\":[";
+    const int start = preview.round;
+    while (!preview.finished && preview.round < 5) {
+        if (preview.round != start) out << ',';
+        ++preview.round;
+        revealRound(preview);
+        out << "{\"round\":" << preview.round << ",\"white\":" << preview.whiteDie << ",\"dice\":";
+        array(out, preview.players, [&](const auto& player) { numbers(out, player.dice); });
+        out << '}';
+    }
+    out << "]}";
+}
+
 int main(int argc, char** argv) {
     try {
         MctsBudget budget;
         DuelSearch version = defaultDuelSearch;
         bool timeSpecified = false, reportStats = false, versionSpecified = false;
+        int classicSteps = 0;
+        bool previewDice = false;
         unsigned tuningFlags = 0;
         for (int i = 1; i < argc; ++i) {
             const std::string_view option(argv[i]);
+            if (option == "--phase-dice") {
+                previewDice = true;
+                continue;
+            }
             if (option == "--search-stats") {
                 reportStats = true;
+                continue;
+            }
+            if (option == "--duel-endgame") {
+                if (budget.checkLastTurn) throw std::runtime_error("不能重复指定末轮推演。");
+                budget.checkLastTurn = true;
                 continue;
             }
             if (option == "--duel-turns") {
@@ -273,6 +305,12 @@ int main(int argc, char** argv) {
             }
             if (++i == argc) throw std::runtime_error("缺少搜索参数值。");
             const std::string_view limit(argv[i]);
+            if (option == "--classic-steps") {
+                auto parsed = std::from_chars(limit.data(), limit.data() + limit.size(), classicSteps);
+                if (parsed.ec != std::errc{} || parsed.ptr != limit.data() + limit.size() || classicSteps < 0)
+                    throw std::runtime_error("旧版行动步数无效。");
+                continue;
+            }
             auto tune = [&](unsigned flag, int& field) {
                 auto parsed = std::from_chars(limit.data(), limit.data() + limit.size(), field);
                 if ((tuningFlags & flag) || parsed.ec != std::errc{} || parsed.ptr != limit.data() + limit.size() ||
@@ -290,6 +328,13 @@ int main(int argc, char** argv) {
                 else if (limit == "phase") budget.horizon = DuelHorizon::PhaseEnd;
                 else if (limit == "six") budget.horizon = DuelHorizon::Six;
                 else throw std::runtime_error("搜索深度可选 tree4、phase 或 six。");
+                continue;
+            }
+            if (option == "--duel-finale") {
+                if (budget.finale != DuelFinale::Default) throw std::runtime_error("不能重复指定第五阶段实验。");
+                if (limit == "margin") budget.finale = DuelFinale::Margin;
+                else if (limit == "wins") budget.finale = DuelFinale::WinReview;
+                else throw std::runtime_error("第五阶段实验可选 margin 或 wins。");
                 continue;
             }
             if (option == "--duel-search") {
@@ -340,6 +385,11 @@ int main(int argc, char** argv) {
             if (count != 2 || version != DuelSearch::V0_4 || level != 2)
                 throw std::runtime_error("深度实验只支持双人高级档 v0.4。");
         }
+        if (budget.checkLastTurn && (version != DuelSearch::CatBoost || count != 2 || level != 2))
+            throw std::runtime_error("末轮推演实验只支持双人高级档 CatBoost。");
+        if (budget.finale != DuelFinale::Default && (version != DuelSearch::CatBoost || count != 2 || level != 2 ||
+            budget.checkLastTurn || budget.horizon != DuelHorizon::Default))
+            throw std::runtime_error("第五阶段实验只支持双人高级档 CatBoost，不能与其他深度或末轮实验混用。");
         const bool focused = budget.deeperActions || version == DuelSearch::V0_8 || usesPlanningValue(version);
         if (tuningFlags && (!focused || count != 2 || level != 2))
             throw std::runtime_error("树内参数只支持双人高级档 v0.4 --duel-deeper、v0.8、v0.9 或 catboost。");
@@ -365,7 +415,19 @@ int main(int argc, char** argv) {
         }
         State s=newGame(count,seed,maps,castles,expansions);
         std::vector<Entry> log;
-        for(int index : history) play(s,legalActions(s),index,log);
+        // Older saves address the original legal move list by index. Only
+        // replay the saved prefix that way, never advertise or search old moves.
+        if (classicSteps > size) throw std::runtime_error("旧版行动步数超出存档长度。");
+        for (int i = 0; i < size; ++i) {
+            s.replayClassic6 = i < classicSteps;
+            play(s, legalActions(s), history[i], log);
+        }
+        s.replayClassic6 = false;
+        if (previewDice) {
+            if (mode) throw std::runtime_error("骰子预览仅限查看棋局。");
+            phaseDice(std::cout, s);
+            return 0;
+        }
         RootTrialStats stats;
         auto* report = reportStats && mode ? &stats : nullptr;
         const auto start = std::chrono::steady_clock::now();

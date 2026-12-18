@@ -1,0 +1,1077 @@
+.market-tools { display: flex; align-items: center; gap: 8px; height: 100%; }
+.market-tools .supply-status { white-space: nowrap; order: -1; }
+.phase-strip .supply-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-height: 34px;
+  flex: none;
+}
+.white-die, .ship-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.white-die .white-roll {
+  --pip: #322921;
+  width: 21px;
+  height: 21px;
+  background: white;
+  border-color: #9b8c79;
+  border-radius: 4px;
+  box-shadow: inset 0 -2px 1px #44332014, 0 1px 2px #44332020;
+}
+.white-die .white-roll i { width: 3px; height: 3px; }
+.ship-summary, .supply-label { border-left: 1px solid var(--line); padding-left: 7px; margin: 0 0 0 2px; }
+.ship-summary .ship-marker {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  width: 31px;
+  height: 18px;
+  border-radius: 4px;
+  color: white;
+}
+.market-tools .lookup {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 64px;
+  padding: 0 6px;
+  color: var(--wine);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  border-radius: 4px;
+  background: #f3e6dc;
+}
+.market-tools .lookup[aria-pressed="true"] { background: var(--wine); color: white; }
+#app:has(.lookup[aria-pressed="true"]) .ai-cue { visibility: hidden; }
+.market:has(.lookup[aria-pressed="true"]) .panel-head h2 {
+  font-size: 0;
+  gap: 0;
+}
+.market:has(.lookup[aria-pressed="true"]) .panel-head h2::after {
+  content: '点地块看效果';
+  color: var(--wine);
+  font: 650 13px var(--sans);
+}
+.market:has(.lookup[aria-pressed="true"]) .panel-head h2 svg { display: none; }
+.table-grid .reading-tile {
+  outline: 3px solid var(--wine);
+  outline-offset: -2px;
+  background: #f7e2ce;
+  border-radius: 5px;
+}
+.hexmap .hex.reading-tile { background: var(--wine); }
+.hexmap .hex.reading-tile .hex-face { inset: 4px; }
+#tile-tooltip .tile { flex: none; }
+@media (max-width: 1200px), (any-pointer: coarse) {
+  .market-tools .lookup { display: inline-flex; }
+  .table-grid .market .depot-id .die { display: none; }
+  .table-grid .market .depot-id { flex-wrap: nowrap; }
+  .table-grid .market .depot-status { margin-left: 0; }
+  .table-grid .market .depot-id .depot-status { font-size: 0; padding: 0 3px; }
+  .market .depot-status::before { content: attr(data-short); font: 650 12px/1.3 var(--sans); }
+  .table-grid .market .panel-head { flex-wrap: nowrap; gap: 3px; }
+  .table-grid .market .text-button { font-size: 12px; white-space: nowrap; padding-inline: 0; }
+  .market-tools { gap: 6px; }
+  .market-tools .supply-label, .market-tools .supply-label + svg { display: none; }
+  .market-tools:has(.ship-summary) { flex: 1; justify-content: space-between; }
+  .market-tools:has(.ship-summary) .supply-status { margin-inline: auto; }
+  .market-tools:has(.ship-summary) .lookup { min-width: 48px; padding-inline: 4px; }
+  .market-tools:has(.ship-summary) .lookup svg { display: none; }
+  [data-tile-name], [data-tile-name] img { -webkit-touch-callout: none; user-select: none; }
+}
+@media (min-width: 961px) and (min-height: 1200px) and (orientation: portrait) {
+  .duel-table .market .panel-head { flex-wrap: wrap; }
+  .duel-table .market .panel-head h2 { font-size: 15px; }
+  .duel-table .market .panel-head :is(h2, .lookup) svg { display: none; }
+}
+/* The scrollport is the space left after Safari's bars and the game controls.
+   Keep the whole table reachable if a long confirmation needs another line. */
+@media (max-width: 1200px) {
+  html { -webkit-text-size-adjust: 100%; }
+  body:has(.docked) { padding-bottom: env(safe-area-inset-bottom); }
+  #app, .table-scroll, #action-panel { min-width: 0; }
+  .goods-stacks .no-goods { grid-column: 1 / -1; }
+  .docked .duel-head.seat { --roll-size: 44px; }
+  .docked .estate-totals > span:last-child { padding-left: 6px; }
+  #app:has(.docked) .ship-lane > :is(:first-child, :last-child) { width: 0; overflow: hidden; }
+  .phase-strip .rival-row:has(b) .rival-text { min-width: 4em; }
+  .phase-strip .rival-row b { overflow: hidden; text-overflow: ellipsis; }
+  .docked .estate-foot, .docked .log-shortcut { min-height: 34px; }
+  .docked .market .depot .market-tile small { font-size: 12px; }
+  .docked .market .depot-goods { min-height: 32px; }
+  .docked .market .load-cargo button { min-height: 40px; }
+  #app:has(.docked) #action-step .move,
+  #app:has(.docked) #action-step .confirmation-controls button,
+  #app:has(.docked) #action-panel :is(.hint, .undo-round) { min-height: 44px; }
+  #app:has(.docked) #action-panel .undo-round { min-width: 38px; }
+  #app:has(.docked) #action-step .moves:has(:nth-child(5)) .icon { display: none; }
+  #app:has(.docked) #action-step .hint { grid-area: 1 / 3; }
+  .docked .market button.depot-goods:has(> :nth-child(3)) .cargo-label { display: none; }
+}
+
+/* On medium screens the multiplayer roster stays in one row above a
+   single estate and the market. Avoid stretching the map to a full depot. */
+@media (min-width: 721px) and (max-width: 960px) and (min-height: 501px),
+       (min-width: 961px) and (max-width: 1200px) and (orientation: landscape) {
+  body:has(.roster) { --table-gutter: 8px; --table-gap: 8px; }
+  body:has(.roster) .top-inner { height: 48px; }
+  .roster, .roster:has(.seat:nth-child(4)) { display: flex; margin: 0 0 6px; }
+  .roster .seat { padding: 5px; gap: 5px; }
+  .roster .seat-score { font-size: 20px; white-space: nowrap; }
+  .roster .seat-name small { white-space: nowrap; }
+  .roster + .table-grid .panel-head { padding: 5px 8px; min-height: 38px; }
+  .roster + .table-grid .panel-head h2 { font-size: 16px; }
+  .roster + .table-grid .estate-trays > section { padding: 5px; }
+  .roster + .table-grid .estate-trays h3 { margin-bottom: 3px; }
+  .roster + .table-grid .goods-stacks { --goods-size: 36px; gap: 3px; }
+  .roster + .table-grid .goods-stacks .good-type { white-space: nowrap; }
+  .roster + .table-grid .goods-stacks .good-tag { gap: 3px 0; }
+  .roster + .table-grid .legend { font-size: 12px; padding: 4px; gap: 4px; }
+  .roster + .table-grid .legend span { gap: 3px; }
+  .roster + .table-grid .legend i { width: 17px; height: 17px; }
+  .roster + .table-grid .market .depots { grid-template-rows: auto auto; }
+  .roster + .table-grid .market .depot { padding: 3px 4px; }
+  .roster + .table-grid .market .depot-row { row-gap: 2px; }
+  .roster + .table-grid .depot .depot-tiles { row-gap: 3px; }
+  .roster + .table-grid .market .market-tile .tile { width: min(100%, 44px); }
+  .roster + .table-grid .market .black-market { padding: 4px; gap: 2px; }
+  .roster + .table-grid .market .black-market .market-tile small { font-size: 12px; }
+}
+
+/* Keep all five shipments on one line when space for the depots is tight. */
+.phase-line {
+  display: none;
+  height: clamp(24px, 3.4dvh, 32px);
+  align-items: center;
+  font: 600 12px/1.2 var(--sans);
+  color: #584631;
+}
+.phase-line button, .phase-line span {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  align-items: center;
+  white-space: nowrap;
+}
+.phase-line button:first-child { flex: 1; justify-content: space-evenly; height: 100%; }
+.phase-line button:last-child {
+  height: 100%;
+  padding: 0 6px;
+  border-left: 1px solid var(--line);
+  color: var(--wine);
+  font-weight: 700;
+}
+.phase-line span { padding: 1px 4px; border-radius: 4px; font-size: 13px; }
+.phase-line img { width: 16px; height: 16px; border-radius: 2px; }
+.phase-line .past { opacity: .6; }
+.phase-line [aria-current] { background: var(--wine); color: white; }
+.public-tracks h3 [data-cmd="phase-dice"] {
+  color: var(--wine);
+  padding-inline: 4px;
+  font: 650 12px/1.6 var(--sans);
+  white-space: nowrap;
+}
+@container (max-width: 265px) {
+  .public-tracks h3 small { display: none; }
+  .public-tracks h3 [data-cmd="phase-dice"] { margin-left: auto; }
+}
+@container (max-width: 305px) {
+  .phase-line span { padding-inline: 3px; }
+  .phase-line img { display: none; }
+}
+@media (min-width: 721px) and (max-width: 960px) and (max-height: 1140px),
+       (min-width: 961px) and (max-width: 1200px) and (max-height: 850px) {
+  #app .roster + .table-grid .market .public-tracks {
+    padding: 0;
+    display: block;
+    & > section { display: none; }
+    & .phase-line { display: flex; }
+  }
+}
+@media (max-width: 720px), (max-width: 960px) and (max-height: 500px),
+       (min-width: 721px) and (max-width: 960px) and (orientation: portrait) {
+  #app .table-grid .market .public-tracks {
+    padding: 0;
+    & > section { display: none; }
+    & .phase-line { display: flex; }
+  }
+}
+
+/* Landscape tablets need enough space for two tiles per depot, even when
+   the browser toolbar reduces the height of the play area. */
+@media (min-width: 961px) and (max-width: 1200px) and (orientation: landscape) {
+  .table-grid.duel-table.docked {
+    grid-template-columns: minmax(0, 1fr) 33% minmax(0, 1fr);
+    --table-hex: clamp(39px, min(4.4cqw, (100cqh - 165px) / 7.63), 54px);
+  }
+  .docked .market .depots { grid-template-rows: auto auto; }
+  .docked .market .depot-id { justify-content: center; }
+  .docked .market .depot-status { margin-left: 0; }
+  .docked .market .depot-goods { padding-inline: 0; gap: 2px; }
+  .docked .market .depot-goods .good-tag { column-gap: 1px; }
+  .docked .market .black-market .market-tile .tile { max-width: 100%; }
+  .docked .round-supply li { grid-template-columns: auto auto; padding: 3px 1px; gap: 2px; }
+  .docked .round-supply img { width: 16px; }
+  .docked .round-supply small { grid-column: 1 / -1; }
+
+  .roster + .table-grid { grid-template-rows: auto; min-height: 0; }
+  .roster + .table-grid > .panel { grid-row: 1; grid-template-rows: auto 1fr auto; }
+  .roster + .table-grid > .estate { align-self: start; }
+  .roster + .side-table > .estate { grid-template-rows: auto 1fr auto auto; }
+  .roster + .table-grid .estate .hexmap { width: min(100%, max(300px, 100dvh - 412px)); }
+  .roster + .table-grid .public-tracks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 4px 6px;
+  }
+  .roster + .table-grid .ship-track { margin: 0; }
+  .roster + .table-grid .ship-lane { min-height: 16px; }
+  .roster + .table-grid .ship-marker { width: 15px; height: 15px; }
+  .roster + .table-grid .round-supply { gap: 2px; }
+  .roster + .table-grid .round-supply :is(li, small) { font-size: 11px; }
+  .roster + .table-grid .round-supply span { word-break: keep-all; text-align: center; }
+  .roster + .table-grid .round-supply small { white-space: nowrap; }
+  .roster + .table-grid .round-supply .supply-past small::before { content: none; }
+  .roster + .table-grid .black-market .depot-tiles { grid-auto-columns: minmax(0, 1fr); }
+  .roster + .table-grid .market .market-tile .tile {
+    width: min(100%, clamp(30px, (100dvh - 531px) / 5.8, 44px));
+  }
+}
+@media (min-width: 961px) and (max-width: 1100px) and (orientation: landscape) {
+  .docked .duel-head.seat { padding-inline: 6px; gap: 2px 4px; }
+  .docked .estate-totals { gap: 4px; }
+  .docked .estate-totals .icon, .docked .seat-name small { display: none; }
+  .docked .estate-totals > span { gap: 2px; }
+  .docked .seat-name h2 { font-size: 15px; }
+  .docked .seat-name .seat-status { font-size: 11px; }
+  .docked .duel-head .seat-name { gap: 3px; }
+  .docked .round-supply li { grid-template-columns: 1fr; }
+  .docked .sell-stack small { padding: 1px 0; white-space: nowrap; }
+  .docked .market .depot .market-tile small { font-size: 11px; }
+  #app:has(.docked) #action-panel .undo-round span { display: none; }
+  #app:has(.docked) #action-step .move { font-size: 14px; }
+}
+
+/* Portrait tablets. Share four aligned rows between the estates. Give the
+   numbered depots three quarters of the next row and the black market one. */
+@media (min-width: 721px) and (max-width: 960px) and (orientation: portrait) {
+  .opening-body { display: block; }
+  .opening-board .hexmap { width: min(100%, 48dvh); }
+  .opening-picker { padding: 14px 20px; border: none; gap: 5px; }
+  .castle-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .castle-options button { min-height: 44px; }
+  .opening li { padding: 8px; }
+  .opening ol:has(li:nth-child(3)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body:has(.docked) .top-inner { height: 46px; }
+  #app:has(.docked) .phase-strip { --status-height: 56px; gap: 8px; }
+  #app:has(.docked) .round-badge { flex-direction: column; gap: 0; padding: 3px 9px; }
+  #app:has(.docked) .round-badge span { padding: 0; border: 0; }
+  #app:has(.docked) .phase-ship { display: flex; min-width: 136px; padding-left: 6px; }
+  #app:has(.docked) .phase-ship h3, #app:has(.docked) .score-link .icon { display: none; }
+  #app:has(.docked) .ship-marker { width: min(100%, 22px); }
+  .phase-strip .rival-log { padding-left: 6px; }
+  .phase-strip .rival-heading strong { font-size: 12px; }
+  #app:has(.docked) .score-link { padding: 6px; min-height: 40px; }
+  .table-scroll:has(> .docked) { padding-block: 8px; }
+  .table-grid.duel-table.docked {
+    /* Two maps across, with room for the score, trays and two rows of tiles.
+       Bound the shrinkage on short windows so pieces remain easy to tap. */
+    --table-hex: clamp(32px, min((50cqw - 16px) * .1402, (100cqh - 423px) / 9.3), 58px);
+    --tile-art-width: max(36px, var(--table-hex) - 3px);
+    min-height: 100%;
+    margin: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: 68px auto auto auto minmax(min-content, 1fr);
+    row-gap: 0;
+    align-items: stretch;
+  }
+  .docked > .estate {
+    display: grid;
+    grid-row: 1 / span 4;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+  }
+  .docked .estate-board { grid-template-rows: 1fr; }
+  .docked .estate .hexmap { width: min(100%, var(--table-hex) / .1402); }
+  .docked .reserve-socket { max-width: 100%; width: var(--table-hex); }
+  .docked .sold-stacks { gap: 3px 6px; }
+  .docked .sold-stacks .good-tag { width: auto; }
+  .docked > .market {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-row: 5;
+    grid-template-columns: auto minmax(0, 1fr) 24%;
+    grid-template-rows: auto 1fr;
+    gap: 0 8px;
+    margin-top: var(--table-gap);
+    padding-bottom: 6px;
+  }
+  .docked .market .panel-head, .docked .depot-area { display: contents; }
+  .docked .market h2 { grid-area: 1 / 1; }
+  .docked .market .market-tools { grid-area: 1 / 3; justify-content: center; }
+  .docked .market .lookup { height: 32px; }
+  .docked .market .text-button svg { display: none; }
+  .docked .public-tracks { grid-area: 1 / 2; }
+  .docked .public-tracks h3 { margin-bottom: 2px; }
+  .docked .round-supply li {
+    grid-template-columns: auto auto;
+    align-items: center;
+    justify-content: center;
+    gap: 0 4px;
+    padding: 2px;
+    font-size: 12px;
+  }
+  .docked .round-supply small { grid-column: 1 / -1; }
+  .docked .market .depots { grid-area: 2 / 1 / 3 / 3; grid-template-rows: auto auto; }
+  .docked .market .depot-row { row-gap: 2px; }
+  @media (max-height: 1120px) {
+    .docked .market .public-tracks { padding-block: 3px; }
+    .docked .public-tracks h3 { display: none; }
+    .docked .market .depot { padding-block: 2px; }
+  }
+  .docked .market .depot-id { gap: 4px; }
+  .docked .market .depot-status { margin-left: auto; font-size: 12px; }
+  .docked .market .market-tile .tile { width: var(--tile-art-width); }
+  @media (min-height: 1080px) {
+    .docked .market .depot .market-tile .tile, .docked .market .depot-vacant {
+      width: min(100%, var(--table-hex) + 6px);
+    }
+  }
+  .docked .market .depot-goods { --cargo-face: 23px; padding: 2px; gap: 3px; }
+  .docked .market .black-market {
+    grid-area: 2 / 3;
+    margin: 0;
+    border: 1px solid var(--line);
+    justify-content: space-evenly;
+  }
+  .docked .black-label { border: 0; }
+  .docked .black-label small { font-size: 12px; }
+  .docked .market .black-market .depot-tiles {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 4px;
+  }
+  #app:has(.docked) #action-step { gap: 6px; }
+  #app:has(.docked) #action-step .hint { padding-left: 8px; }
+  #app:has(.docked) #action-step .moves { gap: 5px; }
+  #app:has(.docked) #action-step .move { padding: 3px; font-size: 14px; }
+  #app:has(.docked) #action-step .move .icon,
+  #app:has(.docked) #action-panel .undo-round span { display: none; }
+  #app:has(.docked) #action-panel { column-gap: 5px; padding-inline: 6px; }
+  #app:has(.docked) #action-panel .undo-tools { padding-left: 4px; }
+  #action-panel .roll-summary { display: grid; grid-template-columns: auto auto; gap: 1px 7px; }
+  #action-panel .roll-summary .die { grid-row: span 2; }
+  #action-panel .roll-summary strong { font-size: 15px; }
+  #action-panel .roll-summary span:last-child { border: 0; padding: 0; }
+  #app:has(.docked) #action-step .table-choice { max-height: 24dvh; }
+  #app:has(.docked) #action-step .ai-trace [role="status"] { max-height: 7em; }
+  #app:has(.docked) #action-step .ai-detail { font-size: 13px; line-height: 1.15; }
+  #app:has(.docked) #action-step .ai-detail small { font-size: 13px; }
+  #app:has(.docked) #action-step .confirmation-summary p { display: inline; }
+  #app:has(.docked) #confirmation-detail + p::before { content: ' · '; }
+}
+
+@media (max-width: 960px) {
+  .roster { margin: 0 0 6px; }
+  .roster .seat { gap: 4px; padding: 5px; }
+  .roster .seat-shield { display: none; }
+  .roster .seat-name strong { font-size: 13px; }
+  .roster .seat-dice { flex-direction: column; gap: 2px; margin-right: 2px; }
+  .roster .seat-score { font-size: 20px; white-space: nowrap; }
+  .roster .seat-score small { margin-left: 1px; }
+}
+/* The same two columns work in a tablet split view. */
+@media (min-width: 721px) and (max-width: 960px) and (min-height: 501px) {
+  .table-scroll:has(.roster) { padding-block: 6px; }
+  .roster + .table-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .roster + .table-grid .market .public-tracks { padding: 5px; }
+  .roster + .table-grid .black-market .depot-tiles {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .roster + .table-grid .market .depot-id { gap: 2px; font-size: 13px; }
+  .roster + .table-grid .market .depot-id .die { display: none; }
+  .roster + .table-grid .market .depot-status { padding: 0 2px; }
+  #app:has(.roster) #action-panel { grid-template-columns: 112px minmax(0, 1fr) auto; padding-block: 4px; }
+  #app:has(.roster) #action-panel .panel-head { padding: 1px; }
+  #app:has(.roster) #action-panel .panel-head .icon { display: none; }
+  #app:has(.roster) #action-step .moves { gap: 4px; }
+  #app:has(.roster) #action-step .move { padding-inline: 2px; }
+  #app:has(.roster) #action-step .moves:has(:nth-child(5)) .icon { display: none; }
+}
+
+/* Fit the active estate and the entire market in the first screen. The
+   table container measures the space left by the toolbar and turn controls. */
+@media (max-width: 720px), (max-width: 960px) and (max-height: 500px) {
+  :root { --table-gutter: 5px; --table-gap: 4px; }
+  .topbar .top-inner { height: clamp(34px, 4.6dvh, 42px); gap: 6px; }
+  .topbar .brand > span:last-child { font-size: 16px; }
+  .brand small { display: none; }
+  .topbar .brand svg { width: 22px; height: 27px; }
+  .topbar .top-inner nav { gap: 0; margin-left: auto; }
+  .topbar .top-inner nav button { padding: 0 7px; font-size: 13px; }
+  .new-game { margin: 0; min-height: 30px; padding: 3px 7px; font-size: 13px; }
+  #app > .phase-strip {
+    grid-area: 1 / 1;
+    margin: 0;
+    min-height: 0;
+    padding: 2px 4px;
+    gap: 5px;
+    border-radius: 0;
+  }
+  .round-badge { flex-direction: column; padding: 2px 6px; gap: 0; font: 11px/1.25 var(--sans); }
+  .round-badge strong { font-size: 14px; }
+  .score-link { font-size: 12px; min-height: 32px; padding: 3px 5px; }
+  .round-badge span { border: none; padding: 0; }
+  .score-link .icon, .last-turn .icon { display: none; }
+  .last-turn span { font-size: 12px; -webkit-line-clamp: 1; }
+  .table-jumps {
+    grid-area: 1 / 2;
+    display: flex;
+    border-block: 1px solid var(--line);
+    background: #faf6ed;
+  }
+  .table-jumps button { flex: 1; min-width: 44px; color: var(--wine); font-size: 13px; font-weight: 600; }
+  .table-jumps button + button { border-left: 1px solid var(--line); }
+  .table-jumps [aria-pressed="true"] { background: #f1e2d5; box-shadow: inset 0 -3px var(--wine); }
+  .table-scroll {
+    container-type: size;
+    padding-block: var(--table-gap);
+    scroll-padding: 0;
+    overflow-anchor: none;
+  }
+  .roster {
+    display: flex;
+    height: 32px;
+    margin: 0 0 4px;
+    gap: 3px;
+  }
+  .roster .seat { justify-content: space-between; gap: 2px; padding: 2px 4px; border-left: 4px solid var(--seat-color); }
+  .roster .seat-name strong { font-size: 12px; white-space: nowrap; }
+  .roster .seat-score { font-size: 15px; margin: 0; }
+  .roster .seat-name small, .roster .seat-score small, .roster .seat-link, .roster .seat-dice { display: none; }
+  .table-scroll .roster + .table-grid { --play-height: calc(100cqh - 36px); }
+  .table-scroll .table-grid {
+    --play-height: 100cqh;
+    --head-height: clamp(24px, 5cqh, 32px);
+    --map-height: clamp(146px, min(var(--play-height) * .48 - 10px, (100cqw - 88px) * .91), 410px);
+    grid-template-areas: "head head" "map stock" "market market";
+    grid-template-columns: minmax(0, 1fr) clamp(88px, 25%, 148px);
+    grid-template-rows: var(--head-height) var(--map-height)
+      max(154px, var(--play-height) - var(--map-height) - var(--head-height));
+    gap: 0;
+  }
+  .table-grid.duel-table { margin: 0; align-items: stretch; }
+  .table-grid > .estate, .table-grid:not(.duel-table) .estate > div:first-child { display: contents; }
+  .duel-table[data-view="0"] > [data-view-seat="1"],
+  .duel-table[data-view="1"] > [data-view-seat="0"] { display: none; }
+  .table-grid .estate-activity, .table-scroll .table-foot { display: none; }
+  .player-records { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); }
+  .player-records button { min-height: 40px; font-size: 13px; color: var(--wine); }
+  .table-grid .estate :is(.duel-head, .panel-head) {
+    grid-area: head;
+    padding: 0 6px;
+    min-height: 0;
+    background: var(--ivory);
+    border-radius: 6px 6px 0 0;
+  }
+  .table-grid .estate :is(.duel-head, .panel-head) h2 { font-size: 14px; white-space: nowrap; }
+  .duel-head.seat { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .duel-head .seat-shield { width: 17px; height: 20px; }
+  .duel-head .seat-name small, .duel-head[aria-current] .seat-dice,
+  .duel-head:not([aria-current]) .estate-completion, .estate-completion progress { display: none; }
+  .duel-head .seat-dice { flex-direction: row; gap: 3px; }
+  .estate-totals { margin-left: auto; gap: 9px; }
+  .estate-totals b { font-size: 15px; }
+  .table-grid .estate-board { grid-area: map; container-type: size; grid-template-rows: 1fr; }
+  .table-grid .estate-board :is(.legend, .board-decision-key, .compass, .map-number) { display: none; }
+  .table-grid .estate-board .map { padding: 3px; }
+  .table-grid .estate .hexmap { width: min(100%, (100cqh - 6px) * 1.102); }
+  .estate .hex:not(.built) .hex-face { gap: 0; }
+  .estate .hex .cell-value { font-size: clamp(11px, 4.4cqi, 15px); width: 1.25em; }
+  .estate .map-resources { inset: 2px 3px auto; }
+  .estate .map-resource { display: flex; padding: 1px 3px; gap: 1px; }
+  .estate .map-resource b { font-size: 14px; }
+  .estate .map-resource span { display: none; }
+  .table-grid .estate-stock { grid-area: stock; container: stock / size; grid-template-rows: minmax(0, 1fr); }
+  .estate .estate-trays { grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr); border: none; }
+  .estate .estate-trays > section {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 2px 4px;
+    border: 0;
+  }
+  .estate .estate-trays .goods-tray { border-top: 1px solid var(--line); }
+  .estate .estate-trays h3 { font-size: 12px; margin: 0; line-height: 1.35; white-space: nowrap; }
+  .estate .estate-trays h3 small { font-size: 11px; }
+  .estate .estate-trays h3 .icon, .reserve-label .icon { display: none; }
+  .estate .reserve-spaces, .estate .goods-stacks {
+    display: grid;
+    grid-template: repeat(3, minmax(0, 1fr)) / minmax(0, 1fr);
+    min-height: 0;
+    align-items: center;
+    gap: 1px;
+  }
+  .estate .reserve-space {
+    flex-direction: row;
+    justify-content: start;
+    text-align: left;
+    line-height: 1.15;
+    padding: 0;
+    min-height: 0;
+    height: 100%;
+    font-size: 12px;
+  }
+  .estate .reserve-socket { width: clamp(16px, 14cqh - 7px, 36px); }
+  .estate .goods-stacks .good-tag {
+    width: 100%;
+    grid-template-columns: clamp(16px, 15cqh - 9px, 32px) auto 1fr;
+    justify-items: start;
+    gap: 3px;
+  }
+  .estate .goods-stacks .good-face { grid-area: 1 / 1; }
+  .estate .goods-stacks .good-tag b { font-size: 12px; }
+  .estate .sell-stack { height: 100%; padding: 0; align-content: center; }
+  .estate .sell-stack .good-tag { grid-area: 1 / 1; align-self: center; }
+  .estate .sell-stack small {
+    grid-area: 1 / 1;
+    place-self: end;
+    padding-right: 2px;
+    font-size: 10px;
+    line-height: 1.1;
+  }
+  .estate .sell-stack :is(.good-type, b) { align-self: start; }
+  .estate .no-goods { grid-row: 1 / -1; text-align: center; }
+  @container stock (max-width: 98px) {
+    .estate .estate-trays h3 small { display: none; }
+  }
+  @container stock (max-height: 222px) {
+    .estate .sell-stack small { display: none; }
+    .estate .sell-stack :is(.good-type, b) { align-self: center; }
+  }
+  /* Keep the same slots when a die changes, a depot empties or goods arrive. */
+  .table-grid > .market {
+    grid-area: market;
+    display: grid;
+    grid-template-rows: clamp(22px, 5cqh, 32px) 1fr 24%;
+    container: market / size;
+    margin-top: var(--table-gap);
+  }
+  .table-grid .market .panel-head { min-height: 0; padding: 0 7px; }
+  .market .panel-head h2 { font-size: 14px; gap: 4px; }
+  .market .panel-head .icon { width: 16px; height: 16px; }
+  .market .text-button { font-size: 12px; padding: 0; height: 100%; }
+  .market .depot-area:has(.public-tracks) { grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+  .market .depots { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  .table-grid .market .depot-row { display: contents; }
+  .table-grid .market .depot {
+    grid-row: auto;
+    grid-template-rows: clamp(17px, 5cqh, 20px) minmax(0, 1fr) auto;
+    padding: 2px 3px;
+    gap: 0;
+  }
+  .market .depot-id { justify-content: center; gap: 3px; font-size: 12px; }
+  .market .depot-status::before { font-size: 11px; }
+  .table-grid .market .depot:has(> button.depot-goods > :last-child:nth-child(2)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .market .depot .depot-tiles { grid-column: 1 / -1; grid-row: 2; }
+  .market button.depot-goods:has(> :last-child:nth-child(2)) {
+    grid-area: 1 / 2;
+    border: 0;
+    --cargo-face: clamp(14px, 4.6cqh, 18px);
+  }
+  .market button.depot-goods .cargo-label { display: none; }
+  .market .depot .depot-id strong { font-size: 0; }
+  .market .depot .depot-id strong::before {
+    content: attr(data-number) '号仓';
+    font: 700 12px/1 var(--sans);
+  }
+  .market .depot-goods .good-tag b { font-size: 10px; }
+  .market .depot-goods {
+    --cargo-face: clamp(15px, 7cqh, 26px);
+    min-height: 0;
+    padding: 0;
+    gap: 2px;
+    justify-content: center;
+    flex-wrap: nowrap;
+    font-size: 11px;
+  }
+  .market .depot-goods .good-tag { column-gap: 1px; }
+  .market .depot-goods:has(> :nth-child(3)) .cargo-label { display: none; }
+  .market .depot-goods:has(> :nth-child(4)) { gap: 1px; }
+  .market .load-cargo button { padding: 0 2px; min-height: 0; height: 100%; }
+  .market .depot-goods:has(> :nth-child(4)) .good-tag { position: relative; display: block; }
+  .market .depot-goods:has(> :nth-child(4)) .good-face { width: min(var(--cargo-face), 4.6cqw); }
+  .market .depot-goods:has(> :nth-child(4)) b {
+    position: absolute;
+    right: -2px;
+    bottom: -1px;
+    background: var(--ivory);
+    font-size: 9px;
+  }
+  .market .black-market {
+    display: grid;
+    grid-template-columns: 68px 1fr;
+    gap: 2px;
+    padding: 2px 4px;
+  }
+  .market .black-label { display: grid; align-content: center; font-size: 13px; gap: 0 2px; }
+  .market .black-label small { margin: 0; font-size: 11px; white-space: normal; line-height: 1.2; }
+  .market .black-market .depot-tiles {
+    grid-auto-columns: calc((100% + 2px) / var(--columns) - 2px);
+    overflow: visible;
+    padding: 0;
+  }
+  .table-grid .market .depot-tiles {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    container-type: size;
+    gap: 2px;
+    min-width: 0;
+  }
+  .market:not([data-players="2"]) .depot .depot-tiles { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .table-grid .market .depot-tiles .market-tile {
+    max-width: none;
+    min-height: 0;
+    align-content: center;
+    gap: 1px;
+  }
+  .table-grid .market .market-tile .tile, .market .depot-vacant {
+    width: min(96%, max(14px, (100cqh - 16px) * .86));
+  }
+  .table-grid .market .market-tile small {
+    font-size: 12px;
+    white-space: nowrap;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @container market (min-height: 238px) and (min-width: 320px) {
+    .table-grid .market:not([data-players="2"]) .market-tile small {
+      white-space: normal;
+      text-wrap: balance;
+      font-size: 11px;
+      line-height: 1.15;
+    }
+    .table-grid .market:not([data-players="2"]) .market-tile .tile {
+      width: min(96%, max(16px, (100cqh - 28px) * .86));
+    }
+  }
+  @container market (max-width: 365px) {
+    .market .panel-head h2 svg { display: none; }
+    .market:has(.lookup[aria-pressed="true"]) .panel-head h2 { display: none; }
+    .market .ship-summary { gap: 2px; padding-left: 4px; }
+    .market .ship-summary .ship-marker { width: 26px; gap: 0; }
+    .market .black-market { grid-template-columns: 57px 1fr; }
+    .table-grid .market .market-tile small { font-size: 11px; }
+  }
+  @container market (max-width: 340px) {
+    .market:not([data-players="2"]) .panel-head h2 { display: none; }
+  }
+  @container market (max-width: 320px) {
+    .market .depot-id { gap: 1px; }
+    .market .depot .depot-id strong::before { content: attr(data-number) '仓'; }
+    .table-grid .market .depot-id .depot-status { padding: 0 1px; }
+    .market .depot-status::before { font-size: 10px; }
+    .market .black-market { grid-template-columns: 47px 1fr; }
+    .market .black-label small { font-size: 10px; }
+  }
+  @container market (max-height: 209px) or (max-width: 280px) {
+    .table-grid .market .market-tile small { font-size: 10px; }
+    .table-grid .market .depot { padding-block: 1px; }
+    .table-grid .market .market-tile .tile { width: min(100%, (100cqh - 14px) * .86); }
+  }
+  @container market (max-width: 280px) {
+    .market .panel-head h2 { display: none; }
+    .market .market-tools { gap: 2px; }
+    .market .ship-summary .ship-marker { width: 22px; }
+    .market .ship-summary .ship-marker svg { width: 12px; }
+  }
+  @container market (max-width: 245px) {
+    .market .white-die, .market .ship-summary { font-size: 0; gap: 0; }
+    .market .ship-summary .ship-marker { font-size: 11px; margin-inline: 1px; }
+  }
+  @container market (max-height: 209px) {
+    .market .black-label small { display: none; }
+  }
+  @container market (max-height: 190px) {
+    .table-grid .market .depot .market-tile small { display: none; }
+    .table-grid .market .depot .market-tile .tile, .market .depot-vacant {
+      width: min(96%, 82cqh);
+    }
+  }
+  #action-step .choice, #action-step .confirmation-controls button { min-height: 42px; }
+  #action-step .placement-tile { min-height: 44px; }
+  #action-panel .undo-round { min-height: 36px; }
+  #action-step .move { min-height: 42px; font-size: 13px; padding: 3px; }
+  #action-step .move-reason { font-size: 11px; }
+  #action-panel .die-btn { min-height: 44px; }
+  .castle-options button { min-height: 44px; }
+  .opening-board .hexmap { container-type: inline-size; }
+}
+@media (max-width: 720px) {
+  #app:has(> #action-panel) {
+    grid-template: 42px minmax(0, 1fr) calc(clamp(116px, 15dvh, 136px) + env(safe-area-inset-bottom))
+      / minmax(0, 1fr) auto;
+  }
+  .table-scroll { grid-area: 2 / 1 / 3 / -1; }
+  .last-turn b { white-space: nowrap; }
+  .last-turn strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .phase-strip .phase-order { font-size: 12px; line-height: 1.35; text-wrap: balance; }
+  #action-panel {
+    grid-area: 3 / 1 / 4 / -1;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 4px 6px;
+    padding-top: 5px;
+    padding-bottom: max(5px, env(safe-area-inset-bottom));
+  }
+  #action-step { padding-inline-start: 6px; }
+  #action-panel .turn-dice .panel-head .icon { display: none; }
+  #action-panel .turn-dice h2 { font-size: 13px; }
+  #action-step .instruction { grid-area: 1 / 1 / 2 / -1; padding-right: 94px; }
+  #action-step .instruction:has(.depot-link) { grid-area: 1 / 1; padding: 0; }
+  #action-step .roll-note { display: none; }
+  #action-step .depot-link, #action-step .hint { min-height: 24px; padding-block: 0; font-size: 12px; }
+  #action-step .hint { grid-area: 1 / 2; justify-self: end; }
+  #action-step .moves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  #action-step .move { min-height: clamp(34px, 4.8dvh, 42px); padding: 1px; }
+  #action-step .moves:has(:nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #action-step .moves:has(:nth-child(5)) :is(.icon, .move-reason) { display: none; }
+  #action-panel:has(.table-choice) .die-btn { min-width: 40px; }
+  #action-panel:has(.table-choice) .dice-group { gap: 2px; padding: 0; }
+  #action-panel:has(.table-choice) { grid-template-rows: 34px minmax(0, 1fr); padding-top: 2px; gap: 2px; }
+  #action-panel:has(.table-choice) :is(.undo-round, .die-btn) { min-height: 32px; }
+  #action-step .table-choice { max-height: 100%; padding: 3px 5px; }
+  #action-step .action-confirmation { grid-template-columns: 1fr auto; grid-template-rows: minmax(0, 1fr); }
+  #action-step .confirmation-controls { flex-direction: column; gap: 2px; }
+  #action-step .confirmation-controls button { padding: 2px 8px; min-height: 28px; }
+  #action-step .confirmation-summary {
+    gap: 6px;
+    min-height: 0;
+    max-height: 100%;
+    padding-block: 2px;
+    overflow: auto;
+    font-size: 12px;
+  }
+  #action-step .confirmation-summary strong { font-size: 14px; line-height: 1.2; }
+  #action-step .confirmation-summary > div { align-self: safe center; }
+  #action-step #confirmation-benefit { margin-top: 0; font-size: 12px; line-height: 1.2; }
+  #action-step .confirmation-summary p { display: inline; line-height: 1.2; }
+  #confirmation-detail + p::before { content: ' · '; }
+  #action-step .confirmation-summary, #action-step .ai-feed { line-height: 1.2; }
+  #action-step .ai-tools { gap: 2px; }
+  #action-step .ai-tools button { min-height: 28px; padding: 2px 5px; }
+  #action-step .ai-feed small { font-size: 12px; }
+  #action-step .ai-detail { line-height: 1.15; }
+  #action-step .ai-feed .ai-context { display: none; }
+  #action-step .ai-feed [role="status"] {
+    min-width: 0;
+    max-height: 100%;
+    overflow-y: auto;
+    align-self: safe center;
+  }
+  @media (max-width: 529px), (min-height: 501px) {
+    #action-step .ai-feed:has(.ai-route):not(.ai-trace) {
+      height: 100%;
+      overflow: hidden;
+    }
+    #action-step .ai-feed:not(.ai-trace) [role="status"]:has(.ai-route) {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      align-self: stretch;
+      padding-top: 2px;
+      overflow: hidden;
+    }
+    #action-step .ai-detail { font-size: 13px; line-height: 1.25; }
+    #action-step .ai-phase { white-space: nowrap; }
+    #action-step .ai-route { gap: 4px; margin-bottom: 4px; }
+  }
+  #action-step .placement-tile { min-height: 30px; padding-block: 1px; }
+  #action-step .placement-instruction small, #action-step .placement-tile small { margin-top: 0; }
+  #action-step .placement-picker { line-height: 1.15; gap: 2px; }
+  #action-step .placement-cancel { padding: 2px 5px; }
+}
+@media (max-width: 570px) {
+  .top-inner nav button span { display: none; }
+  .topbar .top-inner nav button { min-width: 39px; padding: 0 4px; }
+  .top-inner .new-game span { display: none; }
+  .table-jumps button { padding: 0 3px; }
+  .modal-head { padding: 9px 12px; }
+  .modal-head h2 { font-size: 19px; }
+  .round-button { width: 38px; height: 38px; }
+  .modal-body { padding: 12px; }
+  .guide-tabs button { padding: 6px 2px; min-height: 40px; }
+  .review-summary, .review-controls { display: flex; flex-wrap: wrap; gap: 4px; }
+  .setup-players select, .setup-layout select, .setup-seat select { min-height: 42px; }
+  .setup-seat { padding: 6px; }
+  .setup-players { grid-template-columns: 1fr 1.5fr 1fr; }
+  .setup-seat label { gap: 3px; }
+  .setup-seat select { max-width: 100%; }
+  .opening { margin-top: 0; }
+  .opening ol { margin: 8px 0; gap: 6px; }
+  .opening-picker { padding: 10px; }
+}
+@media (max-width: 720px) and (max-height: 820px) {
+  #action-panel .die-state, #action-step .move-reason { display: none; }
+  #action-panel .die-btn { min-height: 38px; }
+  #action-step .confirmation-art { display: none; }
+  #action-step .confirmation-summary strong { display: inline; margin-right: 5px; }
+}
+@media (max-width: 720px) and (max-height: 915px) {
+  #action-panel .dice-group { padding-block: 1px; }
+  #action-panel .turn-dice .panel-head { padding-block: 1px; }
+  #action-panel .undo-round { min-height: 30px; }
+}
+@media (max-width: 380px) {
+  .topbar .top-inner { gap: 4px; }
+  #action-step .ai-feed strong { font-size: 13px; }
+  #action-step .ai-route { gap: 2px; }
+  #action-step .move .icon, #action-step .hint .icon { display: none; }
+  .duel-head .seat-shield, .duel-head .estate-totals .icon { display: none; }
+  .duel-head .estate-totals { gap: 6px; }
+  .estate .goods-stacks .good-tag, .estate .goods-stacks .good-tag b { font-size: 11px; }
+  .estate .sell-stack small { font-size: 10px; white-space: nowrap; letter-spacing: -.3px; }
+  .setup-players { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup-players label:nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
+  .tile-pack { grid-template-columns: minmax(0, 1fr) auto; }
+  .tile-pack .pack-art { grid-column: 1 / -1; }
+}
+@media (max-width: 359px) {
+  #action-step .ai-feed > :is(.tile, .sold-face) { display: none; }
+  .top-inner .nav-current { display: none; }
+  .estate .goods-tray { padding-inline: 3px; }
+  .topbar .top-inner nav button { min-width: 36px; }
+  .duel-head .estate-completion { display: none; }
+  .last-turn b, .phase-order > span { display: none; }
+}
+/* In landscape, use the extra width for the controls instead of taking
+   two more rows away from the board. */
+@media (min-width: 530px) and (max-width: 960px) and (max-height: 500px) {
+  #app:has(> #action-panel) {
+    grid-template: 40px minmax(0, 1fr) / minmax(0, 1fr) clamp(154px, 24vw, 216px);
+  }
+  .table-scroll { grid-area: 2 / 1; }
+  #app:has(.roster) .phase-strip { grid-column: 1 / -1; }
+  .table-scroll .table-grid {
+    --stock-height: clamp(54px, 22cqh, 82px);
+    grid-template-areas: "head market" "map market" "stock market";
+    grid-template-columns: 43% minmax(0, 1fr);
+    grid-template-rows: var(--head-height) max(122px, var(--play-height) - var(--head-height) - var(--stock-height)) var(--stock-height);
+    column-gap: 4px;
+  }
+  .table-grid > .market { margin: 0; }
+  .table-grid .estate .duel-head { justify-content: center; }
+  .duel-head :is(.seat-shield, .seat-dice, .estate-completion, .icon) { display: none; }
+  .table-grid .estate .duel-head h2 { font-size: 12px; }
+  .estate-totals { gap: 4px; font-size: 11px; }
+  .estate-totals b { font-size: 13px; }
+  .estate .estate-trays { grid-template: minmax(0, 1fr) / 1fr 1fr; }
+  .estate .estate-trays .goods-tray { border: 0; border-left: 1px solid var(--line); }
+  .estate .reserve-spaces, .estate .goods-stacks { grid-template: 1fr / repeat(3, minmax(0, 1fr)); }
+  .estate .reserve-space { flex-direction: column; justify-content: center; }
+  .estate .reserve-socket { width: min(100%, 36cqh); }
+  .estate .reserve-space > :last-child { font-size: 10px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .estate .goods-stacks .good-tag { grid-template-columns: 1fr; justify-items: center; gap: 2px; }
+  .estate .goods-stacks .good-face { width: min(100%, 37cqh); }
+  .estate .sell-stack small, .estate .good-type { display: none; }
+  .estate .sell-stack .good-tag { grid-area: auto; }
+  .estate .goods-stacks .good-tag b { font-size: 10px; }
+  .estate .estate-trays h3 { font-size: 11px; }
+  #app > #action-panel {
+    grid-area: 2 / 2;
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    gap: 4px;
+    padding: 4px 6px max(4px, env(safe-area-inset-bottom));
+    border: 0;
+    border-left: 1px solid #cdbd9e;
+  }
+  #action-panel .turn-dice, #action-panel:has(.table-choice) .turn-dice {
+    display: flex;
+    flex-flow: row;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: none;
+  }
+  #action-panel .turn-dice .panel-head { min-width: 0; padding: 0; }
+  #action-panel .panel-head h2 { font-size: 13px; white-space: normal; text-wrap: balance; }
+  #action-panel .panel-head .icon, #action-panel .die-state { display: none; }
+  #action-panel .turn-dice .dice-group { padding: 0; gap: 2px; flex: none; }
+  #action-panel .die-btn { width: 41px; }
+  #action-panel .turn-dice .die { width: 34px; height: 34px; padding: 5px; }
+  #app #action-step {
+    grid-area: 2 / 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0;
+    border: none;
+    gap: 4px;
+  }
+  #action-step .roll-note, #action-step .move .icon, #action-step .hint .icon { display: none; }
+  #action-step .instruction { grid-area: auto / 1 / auto / -1; font-size: 12px; padding: 0; }
+  #action-step .instruction:has(.depot-link) { grid-area: 1 / 1; }
+  #action-step .hint { grid-area: auto / 2; min-height: 32px; padding: 2px; }
+  #action-step:has(.depot-link) .hint { grid-area: 1 / 2; }
+  #action-step .moves, #action-step .moves:has(:nth-child(5)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  #action-step .move { min-height: 40px; }
+  #action-step .table-choice { max-height: 100%; padding: 5px; }
+  #action-step .action-confirmation { grid-template-columns: 1fr; gap: 5px; }
+  #action-step .confirmation-summary { gap: 4px; }
+  #action-step .confirmation-summary strong { font-size: 14px; }
+  #action-step .confirmation-summary p, #confirmation-benefit { font-size: 12px; }
+  #action-step .confirmation-controls { flex-direction: row; justify-content: center; }
+  #action-step .confirmation-controls button { min-height: 38px; padding: 4px; }
+  #action-step .placement-tiles { display: flex; }
+  #action-step .ai-feed { flex-wrap: wrap; }
+  #action-step .ai-tools { flex-direction: row; flex-wrap: wrap; }
+  #action-step .ai-feed:has(.ai-route) > :is(.tile, .sold-face) { display: none; }
+  #action-step .ai-feed:has(.ai-route) [role="status"] { flex-basis: 100%; }
+  #action-step .ai-route { gap: 2px; font-size: 12px; }
+  #action-step .ai-context { display: none; }
+  #app #action-panel .undo-tools { grid-area: 3 / 1; display: flex; }
+  #action-panel .undo-round { flex: 1; gap: 3px; font-size: 12px; padding: 4px; }
+  #action-panel .undo-round span { display: inline; }
+  #action-panel:has([data-cmd="result"]) .panel-head { grid-row: 1; }
+  .opening { margin-top: 0; }
+  .opening header, .opening-picker .muted, .opening-board .legend { display: none; }
+  .opening ol { margin: 0 0 6px; }
+  .opening li { padding: 5px; gap: 4px; font-size: 12px; }
+  .opening li strong { font-size: 14px; }
+  .opening-body { display: grid; grid-template-columns: 1fr 1.1fr; }
+  .opening-board .hexmap { width: min(100%, max(230px, 100dvh - 108px)); }
+  .opening-board .map { padding: 6px; }
+  .opening-picker { padding: 9px; gap: 4px; }
+  .opening-picker h2 { font-size: 18px; }
+  .castle-options { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 4px 0; }
+  .castle-options button { gap: 4px; padding: 5px; font-size: 13px; }
+  body:has(#action-panel) #toast { top: 5px; bottom: auto; }
+}
+
+/* The action bar only contains the way back to the choices. The dialog
+   scrolls as a single list, independent of board and dock heights. */
+#app #action-step .picker-trigger {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  padding: 1px;
+}
+#app #action-step .picker-trigger button,
+.action-picker .modal-head button, .preview-rolls {
+  padding: 5px 10px;
+  border-radius: 5px;
+  min-height: 42px;
+  font: 650 14px/1.3 var(--sans);
+}
+.picker-trigger button:not(.primary), .action-picker .modal-head button, .preview-rolls {
+  color: var(--wine);
+  border: 1px solid #bda489;
+  background: #fff9ee;
+  white-space: nowrap;
+}
+.action-picker[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  width: min(590px, 100vw - 16px);
+  max-width: calc(100vw - 16px);
+  max-height: min(90dvh, 760px);
+  text-align: left;
+}
+.action-picker .modal-head { padding: 8px 12px; gap: 6px; }
+.action-picker .modal-head h2 { font: 700 clamp(16px, 4.7vw, 20px)/1.4 var(--serif); }
+.picker-body { overflow-y: auto; overscroll-behavior: contain; padding: 10px; }
+.picker-body > p { margin: 0 0 10px; font-size: 14px; }
+#app #action-step .action-picker .table-choice {
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  display: grid;
+  grid-template: auto / minmax(0, 1fr);
+  gap: 10px;
+  font: 500 14px/1.5 var(--sans);
+  border: none;
+  padding: 0;
+  background: none;
+}
+#app #action-step .action-picker :is(.choices, .placement-tiles, .cargo-options) {
+  overflow: visible;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 8px;
+}
+#app #action-step .action-picker .choices:has(:nth-child(5)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#app #action-step .action-picker :is(.choice, .placement-tile, .cargo-options button) {
+  min-height: 62px;
+  padding: 6px;
+  gap: 7px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+#app #action-step .action-picker .choice { flex-wrap: nowrap; }
+#app #action-step .action-picker .tile { flex: none; width: clamp(26px, 8.5vw, 40px); }
+#app #action-step .action-picker strong { font-size: 15px; color: var(--wine); }
+#app #action-step .action-picker small { display: block; color: #69573d; font: 500 13px/1.4 var(--sans); }
+#action-step .action-picker .choice > .icon,
+#action-step .action-picker .placement-instruction { display: none; }
+#action-step .action-picker :is(.placement-cancel, .cargo-change) { min-height: 44px; }
+#app #action-step .action-picker .confirmation-controls {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 8px;
+}
+#app #action-step .action-picker .confirmation-controls button { min-height: 46px; font-size: 15px; }
+#app #action-step .action-picker .cargo-options button { justify-content: center; gap: 5px; }
+#app #action-step .action-picker .cargo-options button b { white-space: nowrap; }
+.action-picker .cargo-options button:has(.good-tag:nth-child(4)) > b { flex-basis: 100%; }
+.cargo-breakdown span { display: block; margin: 6px 0; }
+@media (max-width: 480px) {
+  #app #action-step .action-picker .choices:has([data-cmd^="pay:"]) { grid-template-columns: 1fr; }
+}
+@media (min-width: 540px) {
+  #app #action-step .action-picker .choices:has(:nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
+  #app #action-step .action-picker .choice { padding: 4px; gap: 4px; }
+}
+.preview-rolls { margin-top: 12px; width: 100%; }
+.phase-dice { width: 100%; border-collapse: collapse; font: 600 13px/1.3 var(--sans); }
+.phase-dice :is(th, td) { text-align: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.phase-dice [aria-current] { color: var(--wine); background: #f6ebdc; }
+.phase-dice .die.mini {
+  width: clamp(20px, 6.5vw, 30px);
+  height: clamp(20px, 6.5vw, 30px);
+  background: var(--seat-color, white);
+  --pip: white;
+  border: 0;
+  padding: clamp(2px, 1vw, 4px);
+  border-radius: 5px;
+}
+.phase-dice .die + .die { margin-left: 2px; }
+.phase-dice .die.white-roll { --pip: #352e22; background: white; border: 1px solid #9b8c79; }
+.phase-dice .die.mini i { width: clamp(3px, 1vw, 4px); height: clamp(3px, 1vw, 4px); }
+@media (max-width: 380px) {
+  .modal-body:has(.phase-dice) { padding-inline: 8px; }
+  .phase-dice { font-size: 12px; }
+}

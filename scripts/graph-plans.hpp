@@ -84,10 +84,7 @@ inline void rollDiscounts(const State& s, int id, PlanFeatures& f) {
 }
 
 inline bool purchaseOpen(const State& s) {
-    const auto& p=s.players[s.active];
-    if (p.silver<2 || s.bought) return false;
-    if (!s.depots[6].empty()) return true;
-    return p.knowledge[6] && std::any_of(s.depots.begin(),s.depots.begin()+6,[](const auto& d){return !d.empty();});
+    return Purchases(s,s.active).available(s);
 }
 
 // Distinct placements, depots and sale types now affordable with the remaining dice.
@@ -175,9 +172,10 @@ inline void knowledgePlan(const State& s, int id, PlanFeatures& f) {
     for (const auto& depot:s.depots) market.insert(market.end(),depot.begin(),depot.end());
     if (id==6) {
         std::vector<Tile> numbered;
-        for (int d=0;d<6;++d) numbered.insert(numbered.end(),s.depots[d].begin(),s.depots[d].end());
+        for (int d=0;d<6;++d)
+            for (Tile t:s.depots[d]) if (t.color==Color::Building) numbered.push_back(t);
         f[MarketTargets]=uniqueTiles(numbered).size();
-        if (!s.bought && p.silver>=2) f[ExtraBuyFaces]=f[MarketTargets];
+        if (Purchases(s,s.active).workers) f[ExtraBuyFaces]=f[MarketTargets];
         return;
     }
     std::array<bool,5> species{};
