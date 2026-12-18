@@ -31,7 +31,7 @@ import { guide } from './guide.js'
 import { activeRules, hasTilePack, tilePack } from './expansions.js'
 import { scoreDetail, scoreSheet } from './score.js'
 import { depotTileActions } from './decision.js'
-import { cargoConfirmation, cargoOptions, cargoPicker, shipment } from './cargo.js'
+import { cargoConfirmation, cargoDetails, cargoOptions, cargoPicker, shipment } from './cargo.js'
 import { attachTileTooltip } from './tile-tooltip.js'
 import { followUp, highlightSites, outcome, placementReason } from './preview.js'
 import { attachDrag } from './drag.js'
@@ -43,7 +43,7 @@ import { castleSelection, mapPreview, prepareOpening } from './opening.js'
 const app = document.querySelector('#app'),
   dialog = document.querySelector('#dialog'),
   content = document.querySelector('#dialog-content')
-const hideTileTooltip = attachTileTooltip(
+const { exitLookup: hideTileTooltip, enterLookup } = attachTileTooltip(
   app,
   document.querySelector('#tile-tooltip'),
   previewMarket,
@@ -120,10 +120,19 @@ const wideTable = window.matchMedia?.('(min-width: 961px) and (orientation: land
 const portraitTablet = window.matchMedia?.('(min-width: 721px) and (max-width: 960px) and (orientation: portrait)')
 const phoneTable = window.matchMedia?.('(max-width: 720px), (max-width: 960px) and (max-height: 500px)')
 const narrowTracks = window.matchMedia?.('(max-width: 960px), (max-width: 1200px) and (max-height: 850px)')
-wideTable?.addEventListener('change', () => render())
-phoneTable?.addEventListener('change', () => render())
-narrowTracks?.addEventListener('change', () => render())
-portraitTablet?.addEventListener('change', () => { if (g?.count === 2) render() })
+function resizeTable() {
+  // After rotating, a tap meant to inspect a tile must still be read-only.
+  const resumeLookup = lookingUp
+  render()
+  if (resumeLookup) {
+    const toggle = app.querySelector('.lookup')
+    if (toggle?.offsetWidth) enterLookup(toggle)
+  }
+}
+wideTable?.addEventListener('change', resizeTable)
+phoneTable?.addEventListener('change', resizeTable)
+narrowTracks?.addEventListener('change', resizeTable)
+portraitTablet?.addEventListener('change', () => { if (g?.count === 2) resizeTable() })
 function activeMap() {
   return app.querySelector(`[data-view-seat="${s.active}"] .hexmap`)
 }
@@ -372,7 +381,7 @@ function settings() {
       <dt>1 / 2</dt><dd>切换骰子</dd><dt>Enter</dt><dd>确认选中的行动</dd>
       <dt>Esc / 右键</dt><dd>取消选择</dd><dt>Ctrl / ⌘ + Z</dt><dd>撤销本轮最后一步真人行动</dd>
     </dl>
-    <p>拖动货仓地块到预备区，或将预备地块拖至领地，松开后核对行动。手机可长按地块，或打开「查地块」后点选查看效果，点「退出查看」恢复操作。</p>
+    <p>拖动货仓地块到预备区，或将预备地块拖至领地，松开后核对行动。手机和平板可长按地块，或点货仓上方的「查看地块效果」，再点六角地块。点「退出查看」恢复操作。</p>
     <button class="primary wide" type="submit">完成</button></form>`)
   const form = content.querySelector('#preferences')
   form.onsubmit = event => {
@@ -1660,11 +1669,7 @@ document.addEventListener('click', (e) => {
       break
     }
     case 'explain-cargo':
-      toast(
-        s.effect === 7
-          ? '本次装船无法从这里装入货物。'
-          : '建造船只后，点这里装货。六角地块可用骰子拿到预备区。',
-      )
+      modal('各仓货物', cargoDetails(displayedState(), Number(x)))
       break
     case 'hold':
       if (!human() || busy) return

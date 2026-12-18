@@ -810,7 +810,8 @@ export function market(s, selected, human, method, g, trackView = 'full') {
       loadsFrom(action, depot, s.depotGoods),
     )
     if (!canLoad)
-      return `<button class="depot-goods" data-cmd="explain-cargo:${depot}" aria-label="${depot + 1} 号仓的货物，${s.effect === 7 ? '无法装入' : '建造船只后可装载'}"><span class="cargo-label">货物</span>${tags}</button>`
+      return `<button class="depot-goods" data-cmd="explain-cargo:${depot}" data-total="${total(cargo)}"
+        aria-label="查看 ${depot + 1} 号仓的货物，共 ${total(cargo)} 枚" aria-haspopup="dialog"><span class="cargo-label">货物</span>${tags}</button>`
     const stacks = cargo.map((count, good) => {
       if (!count) return ''
       const available = actions.some(action => loadsFrom(action, depot, s.depotGoods) && (action.mask & (1 << good)))
@@ -864,7 +865,9 @@ export function market(s, selected, human, method, g, trackView = 'full') {
       'sell',
       '公共货仓',
       `<div class="market-tools">
-        <button class="lookup" type="button" aria-pressed="false">${icon('book', 15)}<span>查地块</span></button>
+        <span class="lookup-help" role="status">点六角地块看效果</span>
+        <button class="lookup" type="button" aria-pressed="false" aria-description="开启后点选地块查看效果，不会拿取或建造">
+          ${icon('book', 16)}<span>查看地块效果</span></button>
         ${trackView === 'status' ? '<button class="text-button" data-cmd="supply" aria-haspopup="dialog">投货与顺位</button>' : supplyStatus(s, g, trackView === 'market')}
       </div>`,
     ) +

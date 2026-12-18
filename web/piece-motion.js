@@ -49,7 +49,7 @@ export function capturePieces(app) {
     const source = stack.closest('.depot')?.id || 'stock:' + stack.closest('[data-view-seat]').dataset.viewSeat
     points.set(
       `${source}:good:${stack.dataset.good}`,
-      position(stack.querySelector('.good-face'), view),
+      position(stack.querySelector('.good-face'), view) || position(stack.closest('.depot-goods'), view, 20),
     )
   }
   for (const marker of app.querySelectorAll('[data-ship-seat]'))

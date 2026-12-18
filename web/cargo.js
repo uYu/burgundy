@@ -30,6 +30,18 @@ function stacks(goods) {
   return goods.map((count, good) => count ? goodTag(good, count) : '').join('')
 }
 
+export function cargoDetails(state, depot) {
+  const order = [depot, ...state.depotGoods.map((_, index) => index).filter(index => index !== depot)]
+  const rows = order.map(index => {
+    const goods = state.depotGoods[index]
+    if (!total(goods)) return ''
+    return `<section${index === depot ? ' aria-current="true"' : ''}>
+      <strong>${index + 1} 号仓</strong><div>${stacks(goods)}</div></section>`
+  }).join('')
+  const note = state.effect === 7 ? '当前无法从这座货仓装货。' : '建造船只后可以装货，同号货物可以叠放。'
+  return `<div class="cargo-details">${rows}</div><p class="muted">${note}</p>`
+}
+
 export function cargoPicker(state, selection) {
   const held = state.players[state.active].goods
   const all = cargoOptions(state)

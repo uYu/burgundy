@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { decisionHints } from '../web/decision.js'
-import { cargoConfirmation, cargoOptions, cargoPicker } from '../web/cargo.js'
+import { cargoConfirmation, cargoDetails, cargoOptions, cargoPicker } from '../web/cargo.js'
 import { followUp, noPlacementReason, placementReason } from '../web/preview.js'
 import { board, estate, hero, market, seats, turn } from '../web/view.js'
 
@@ -277,6 +277,21 @@ test('Compact tables show the white die and a single ship marker per player in l
       s.track.map((id, rank) => [id, s.players[id].ships, rank + 1]))
     assert.equal((html.match(/data-ship-seat=/g) || []).length, count)
   }
+})
+
+test('The market explains how to inspect a tile and keeps full cargo details behind the quantity', () => {
+  const state = example()
+  state.depotGoods[0] = [1, 0, 0, 0, 0, 0]
+  state.depotGoods[5] = [1, 1, 2, 1, 2, 1]
+  const html = market(state, 0, true)
+  assert.match(html, /查看地块效果/)
+  assert.match(html, /点六角地块看效果/)
+  assert.match(html, /data-cmd="explain-cargo:5" data-total="8"/)
+  const details = cargoDetails(state, 5)
+  assert.match(details, /<section aria-current="true">\s*<strong>6 号仓/)
+  assert.ok(details.indexOf('6 号仓') < details.indexOf('1 号仓'))
+  assert.match(details, /5 号货物，共 2 枚/)
+  assert.equal(details.match(/class="good-tag"/g).length, 7)
 })
 
 test('Depot goods show quantity alone and retain accessible identities while loading', () => {

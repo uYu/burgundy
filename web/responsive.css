@@ -36,33 +36,45 @@
   border-radius: 4px;
   color: white;
 }
+.market-tools .lookup, .lookup-help { display: none; }
 .market-tools .lookup {
-  display: none;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 5px;
   height: 100%;
-  min-width: 64px;
-  padding: 0 6px;
-  color: var(--wine);
-  font-size: 13px;
-  font-weight: 650;
+  min-height: 28px;
+  padding: 0 9px;
+  color: white;
+  font: 700 13px/1.2 var(--sans);
   white-space: nowrap;
-  border-radius: 4px;
-  background: #f3e6dc;
+  border-radius: 5px;
+  background: var(--wine);
+  box-shadow: inset 0 0 0 1px #5e2030;
 }
-.market-tools .lookup[aria-pressed="true"] { background: var(--wine); color: white; }
+.market-tools .lookup[aria-pressed="true"] { background: #fffaed; color: var(--wine); }
 #app:has(.lookup[aria-pressed="true"]) .ai-cue { visibility: hidden; }
-.market:has(.lookup[aria-pressed="true"]) .panel-head h2 {
-  font-size: 0;
-  gap: 0;
-}
-.market:has(.lookup[aria-pressed="true"]) .panel-head h2::after {
-  content: '点地块看效果';
+.market-tools:has(.lookup[aria-pressed="true"]) .lookup-help {
+  display: inline;
   color: var(--wine);
-  font: 650 13px var(--sans);
+  font: 700 13px/1.2 var(--sans);
+  white-space: nowrap;
 }
-.market:has(.lookup[aria-pressed="true"]) .panel-head h2 svg { display: none; }
+.market-tools:has(.lookup[aria-pressed="true"]) .text-button { display: none; }
+.market:has(.lookup[aria-pressed="true"]) .panel-head { background: #f6e4ce; }
+.market:has(.lookup[aria-pressed="true"]) .inspect-only .tile-art { filter: none; }
+.cargo-details section {
+  display: grid;
+  grid-template-columns: 55px 1fr;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  margin-bottom: 6px;
+}
+.cargo-details [aria-current] { border-color: var(--wine); background: #f9ecdc; }
+.cargo-details section > div { display: flex; gap: 8px; flex-wrap: wrap; }
+.cargo-details .good-tag { width: 45px; gap: 2px; }
+.cargo-details .good-face { width: 34px; justify-self: center; margin-bottom: 3px; }
 .table-grid .reading-tile {
   outline: 3px solid var(--wine);
   outline-offset: -2px;
@@ -85,8 +97,60 @@
   .market-tools .supply-label, .market-tools .supply-label + svg { display: none; }
   .market-tools:has(.ship-summary) { flex: 1; justify-content: space-between; }
   .market-tools:has(.ship-summary) .supply-status { margin-inline: auto; }
-  .market-tools:has(.ship-summary) .lookup { min-width: 48px; padding-inline: 4px; }
-  .market-tools:has(.ship-summary) .lookup svg { display: none; }
+  /* Cargo shares the heading, even with six different stacks or a ship
+     waiting to load. Only tiles determine the height of the second row. */
+  .table-grid .market .depot-row { grid-template-rows: auto minmax(min-content, 1fr); }
+  .table-grid .market .depot {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-row: 1 / span 2;
+  }
+  .market .depot .depot-tiles { grid-area: 2 / 1 / 3 / -1; }
+  .table-grid .market .depot .depot-goods {
+    grid-area: 1 / 2;
+    display: flex;
+    align-self: center;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
+    height: 22px;
+    min-height: 0;
+    min-width: 36px;
+    border: 1px solid #d4c6ac;
+    border-radius: 4px;
+    gap: 2px;
+    padding: 0 2px;
+    background: #fffdf7;
+    font: 650 12px/1 var(--sans);
+    --cargo-face: 16px;
+  }
+  .market button.depot-goods .cargo-label,
+  .market .load-cargo button:not(.cargo-label),
+  .market button.depot-goods:has(> :nth-child(3)) .good-tag { display: none; }
+  .market button.depot-goods:has(> :nth-child(3))::before {
+    content: '货×' attr(data-total);
+    color: #624320;
+  }
+  .table-grid .market .depot-goods .good-tag { column-gap: 2px; }
+  .table-grid .market .depot-goods .good-tag b { font-size: 11px; }
+  .table-grid .market .depot .load-cargo { background: #355f4c; border: 0; color: white; }
+  .table-grid .market .depot .load-cargo .cargo-label {
+    display: flex;
+    justify-content: center;
+    min-height: 0;
+    height: 100%;
+    width: 100%;
+    padding: 0;
+    writing-mode: horizontal-tb;
+    color: inherit;
+  }
+  .table-grid .market .load-cargo .icon { display: none; }
+  .market .depot:has(.depot-goods) .depot-id { justify-content: start; gap: 2px; }
+  @container (max-width: 402px) {
+    .market .depot .depot-id strong { font-size: 0; }
+    .market .depot .depot-id strong::before { content: attr(data-number) '仓'; font: 700 12px/1 var(--sans); }
+    .table-grid .market .depot-id .depot-status { padding-inline: 1px; }
+    .table-grid .market .depot-status::before { font-size: 11px; }
+  }
   [data-tile-name], [data-tile-name] img { -webkit-touch-callout: none; user-select: none; }
 }
 @media (min-width: 961px) and (min-height: 1200px) and (orientation: portrait) {
@@ -108,15 +172,12 @@
   .phase-strip .rival-row b { overflow: hidden; text-overflow: ellipsis; }
   .docked .estate-foot, .docked .log-shortcut { min-height: 34px; }
   .docked .market .depot .market-tile small { font-size: 12px; }
-  .docked .market .depot-goods { min-height: 32px; }
-  .docked .market .load-cargo button { min-height: 40px; }
   #app:has(.docked) #action-step .move,
   #app:has(.docked) #action-step .confirmation-controls button,
   #app:has(.docked) #action-panel :is(.hint, .undo-round) { min-height: 44px; }
   #app:has(.docked) #action-panel .undo-round { min-width: 38px; }
   #app:has(.docked) #action-step .moves:has(:nth-child(5)) .icon { display: none; }
   #app:has(.docked) #action-step .hint { grid-area: 1 / 3; }
-  .docked .market button.depot-goods:has(> :nth-child(3)) .cargo-label { display: none; }
 }
 
 /* On medium screens the multiplayer roster stays in one row above a
@@ -319,7 +380,9 @@
   }
   .docked .market .panel-head, .docked .depot-area { display: contents; }
   .docked .market h2 { grid-area: 1 / 1; }
-  .docked .market .market-tools { grid-area: 1 / 3; justify-content: center; }
+  .docked .market .market-tools { grid-area: 1 / 3; justify-content: end; }
+  .docked .market:has(.lookup[aria-pressed="true"]) .market-tools { grid-column: 2 / -1; justify-content: space-between; }
+  .docked .market:has(.lookup[aria-pressed="true"]) .public-tracks { visibility: hidden; }
   .docked .market .lookup { height: 32px; }
   .docked .market .text-button svg { display: none; }
   .docked .public-tracks { grid-area: 1 / 2; }
@@ -348,7 +411,6 @@
       width: min(100%, var(--table-hex) + 6px);
     }
   }
-  .docked .market .depot-goods { --cargo-face: 23px; padding: 2px; gap: 3px; }
   .docked .market .black-market {
     grid-area: 2 / 3;
     margin: 0;
@@ -472,6 +534,9 @@
       max(154px, var(--play-height) - var(--map-height) - var(--head-height));
     gap: 0;
   }
+  @container (max-height: 485px) {
+    .table-scroll .table-grid { --map-height: clamp(122px, min(var(--play-height) * .43 - 8px, var(--play-height) - 235px), 205px); }
+  }
   .table-grid.duel-table { margin: 0; align-items: stretch; }
   .table-grid > .estate, .table-grid:not(.duel-table) .estate > div:first-child { display: contents; }
   .duel-table[data-view="0"] > [data-view-seat="1"],
@@ -564,11 +629,13 @@
   .table-grid > .market {
     grid-area: market;
     display: grid;
-    grid-template-rows: clamp(22px, 5cqh, 32px) 1fr 24%;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(30px, 5cqh, 36px) minmax(0, 1fr) 21%;
     container: market / size;
     margin-top: var(--table-gap);
   }
-  .table-grid .market .panel-head { min-height: 0; padding: 0 7px; }
+  .table-grid .market .panel-head { min-height: 0; padding: 1px 4px 1px 7px; }
+  .market-tools:has(.lookup[aria-pressed="true"]) { justify-content: space-evenly; }
   .market .panel-head h2 { font-size: 14px; gap: 4px; }
   .market .panel-head .icon { width: 16px; height: 16px; }
   .market .text-button { font-size: 12px; padding: 0; height: 100%; }
@@ -577,49 +644,15 @@
   .table-grid .market .depot-row { display: contents; }
   .table-grid .market .depot {
     grid-row: auto;
-    grid-template-rows: clamp(17px, 5cqh, 20px) minmax(0, 1fr) auto;
+    grid-template-rows: clamp(18px, 6cqh, 24px) minmax(0, 1fr);
     padding: 2px 3px;
     gap: 0;
   }
   .market .depot-id { justify-content: center; gap: 3px; font-size: 12px; }
   .market .depot-status::before { font-size: 11px; }
-  .table-grid .market .depot:has(> button.depot-goods > :last-child:nth-child(2)) {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .market .depot .depot-tiles { grid-column: 1 / -1; grid-row: 2; }
-  .market button.depot-goods:has(> :last-child:nth-child(2)) {
-    grid-area: 1 / 2;
-    border: 0;
-    --cargo-face: clamp(14px, 4.6cqh, 18px);
-  }
-  .market button.depot-goods .cargo-label { display: none; }
-  .market .depot .depot-id strong { font-size: 0; }
-  .market .depot .depot-id strong::before {
-    content: attr(data-number) '号仓';
-    font: 700 12px/1 var(--sans);
-  }
-  .market .depot-goods .good-tag b { font-size: 10px; }
-  .market .depot-goods {
-    --cargo-face: clamp(15px, 7cqh, 26px);
-    min-height: 0;
-    padding: 0;
-    gap: 2px;
-    justify-content: center;
-    flex-wrap: nowrap;
-    font-size: 11px;
-  }
-  .market .depot-goods .good-tag { column-gap: 1px; }
-  .market .depot-goods:has(> :nth-child(3)) .cargo-label { display: none; }
-  .market .depot-goods:has(> :nth-child(4)) { gap: 1px; }
-  .market .load-cargo button { padding: 0 2px; min-height: 0; height: 100%; }
-  .market .depot-goods:has(> :nth-child(4)) .good-tag { position: relative; display: block; }
-  .market .depot-goods:has(> :nth-child(4)) .good-face { width: min(var(--cargo-face), 4.6cqw); }
-  .market .depot-goods:has(> :nth-child(4)) b {
-    position: absolute;
-    right: -2px;
-    bottom: -1px;
-    background: var(--ivory);
-    font-size: 9px;
+  .table-grid .market .depot .depot-goods {
+    height: 100%;
+    --cargo-face: clamp(13px, 4.8cqh, 16px);
   }
   .market .black-market {
     display: grid;
@@ -638,7 +671,7 @@
     display: grid;
     grid-template-rows: minmax(0, 1fr);
     align-items: stretch;
-    container-type: size;
+    container: pieces / size;
     gap: 2px;
     min-width: 0;
   }
@@ -672,18 +705,22 @@
   }
   @container market (max-width: 365px) {
     .market .panel-head h2 svg { display: none; }
-    .market:has(.lookup[aria-pressed="true"]) .panel-head h2 { display: none; }
     .market .ship-summary { gap: 2px; padding-left: 4px; }
     .market .ship-summary .ship-marker { width: 26px; gap: 0; }
     .market .black-market { grid-template-columns: 57px 1fr; }
     .table-grid .market .market-tile small { font-size: 11px; }
   }
-  @container market (max-width: 340px) {
+  @container market (max-width: 396px) {
     .market:not([data-players="2"]) .panel-head h2 { display: none; }
+  }
+  @container market (max-width: 333px) {
+    .market .panel-head h2 { display: none; }
+    .market-tools .lookup { padding-inline: 5px; }
+    .market-tools .ship-summary { font-size: 0; }
+    .market-tools .ship-summary .ship-marker { font-size: 12px; }
   }
   @container market (max-width: 320px) {
     .market .depot-id { gap: 1px; }
-    .market .depot .depot-id strong::before { content: attr(data-number) '仓'; }
     .table-grid .market .depot-id .depot-status { padding: 0 1px; }
     .market .depot-status::before { font-size: 10px; }
     .market .black-market { grid-template-columns: 47px 1fr; }
@@ -700,17 +737,29 @@
     .market .ship-summary .ship-marker { width: 22px; }
     .market .ship-summary .ship-marker svg { width: 12px; }
   }
-  @container market (max-width: 245px) {
+  @container market (max-width: 264px) {
+    .table-grid .market .panel-head { padding-inline: 2px; }
     .market .white-die, .market .ship-summary { font-size: 0; gap: 0; }
-    .market .ship-summary .ship-marker { font-size: 11px; margin-inline: 1px; }
+    .market .ship-summary .ship-marker { width: 20px; font-size: 11px; margin-inline: 1px; }
+    .market .market-tools .lookup { padding-inline: 5px; font-size: 12px; }
+    .market-tools .lookup .icon { display: none; }
+    .table-grid .market .depot .depot-goods { min-width: 28px; padding-inline: 1px; font-size: 10px; }
+    .table-grid .market .depot .depot-id strong::before { content: attr(data-number); }
+    .table-grid .market .depot-id .depot-status::before { font-size: 10px; }
+    .table-grid .market .depot { padding-inline: 2px; }
+    .market .phase-line button:last-child { padding-inline: 3px; }
+    .market .phase-line span { padding-inline: 2px; }
   }
   @container market (max-height: 209px) {
     .market .black-label small { display: none; }
   }
-  @container market (max-height: 190px) {
-    .table-grid .market .depot .market-tile small { display: none; }
-    .table-grid .market .depot .market-tile .tile, .market .depot-vacant {
-      width: min(96%, 82cqh);
+  /* Prioritise the hex itself when its own slot is short, not the outer
+     market height. A caption must never consume the last few pixels. */
+  @container pieces (max-height: 50px) {
+    .table-grid .market .depot .market-tile small,
+    .table-grid .market .black-market .market-tile small { display: none; }
+    .table-grid .market .depot-tiles .market-tile .tile, .market .depot-vacant {
+      width: min(96%, 84cqh);
     }
   }
   #action-step .choice, #action-step .confirmation-controls button { min-height: 42px; }

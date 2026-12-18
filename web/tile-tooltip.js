@@ -37,7 +37,7 @@ export function attachTileTooltip(app, tooltip, previewMarket, onLookup) {
   const label = tooltip.querySelector('small')
   const effect = tooltip.querySelector('p')
   const note = tooltip.querySelector('.forecast-note')
-  let anchor = null, lookup
+  let anchor = null, lookup, lookupLabel
   let reset, timer, touched
 
   function hide() {
@@ -49,11 +49,20 @@ export function attachTileTooltip(app, tooltip, previewMarket, onLookup) {
     anchor = null
   }
 
+  function enterLookup(toggle) {
+    hide()
+    lookup = toggle
+    lookupLabel = lookup.querySelector('span').textContent
+    lookup.setAttribute('aria-pressed', 'true')
+    lookup.querySelector('span').textContent = '退出查看'
+    onLookup(true)
+  }
+
   function exitLookup() {
     hide()
     if (!lookup) return
     lookup.setAttribute('aria-pressed', 'false')
-    lookup.querySelector('span').textContent = '查地块'
+    lookup.querySelector('span').textContent = lookupLabel
     lookup = null
     onLookup(false)
   }
@@ -136,13 +145,7 @@ export function attachTileTooltip(app, tooltip, previewMarket, onLookup) {
     const toggle = event.target.closest('.lookup')
     if (toggle) {
       event.stopImmediatePropagation()
-      if (lookup) return exitLookup()
-      hide()
-      lookup = toggle
-      lookup.setAttribute('aria-pressed', 'true')
-      lookup.querySelector('span').textContent = '退出查看'
-      onLookup(true)
-      return
+      return lookup ? exitLookup() : enterLookup(toggle)
     }
     if (lookup) {
       const tile = event.target.closest('[data-tile-name]')
@@ -193,5 +196,5 @@ export function attachTileTooltip(app, tooltip, previewMarket, onLookup) {
     true,
   )
   window.addEventListener('resize', hide)
-  return exitLookup
+  return { enterLookup, exitLookup }
 }
