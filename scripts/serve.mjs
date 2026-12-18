@@ -35,7 +35,7 @@ function queryEngine(body) {
     !integer(count, 2, 4) ||
     !integer(seed, 0, 4294967295) ||
     !integer(mode, 0, 2) ||
-    typeof phaseDice !== 'boolean' || (phaseDice && mode !== 0) ||
+    phaseDice !== false ||
     !integer(level, 0, 2) ||
     !Array.isArray(history) ||
     !integer(classicSteps, 0, history.length) ||
@@ -67,7 +67,6 @@ function queryEngine(body) {
   return new Promise((resolve, reject) => {
     const args = mode && level === 2 ? ['--budget-ms', '2000'] : []
     if (classicSteps) args.push('--classic-steps', String(classicSteps))
-    if (phaseDice) args.push('--phase-dice')
     const child = execFile(
       binary, args,
       { timeout: 20000, maxBuffer: 8 * 1024 * 1024 },

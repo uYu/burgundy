@@ -113,7 +113,7 @@ export function hero(s, g, latest = recordedTurns(s, g)[0], statusLog = '', trac
   const recent = latest && (actions.length ? actions : latest.moves)
   const summary = recent?.map(({ entry }) => moveSummary(entry, true)).join(' → ')
   return `<section class="phase-strip" aria-label="对局状态">
-    <button class="round-badge" data-cmd="supply" aria-haspopup="dialog" title="投货、后续骰子与顺位 · ${order}"><strong>第 ${roundNumber(s.phase, s.round)} 轮<small> / 25</small></strong>
+    <button class="round-badge" data-cmd="supply" aria-haspopup="dialog" title="货物点数与顺位 · ${order}"><strong>第 ${roundNumber(s.phase, s.round)} 轮<small> / 25</small></strong>
       <span>${phases[s.phase-1]} 阶段 · ${s.round}/5 轮</span></button>
     ${statusLog || (latest ? `<button class="last-turn" data-cmd="opponents" title="${summary}">
       <strong>${seatName(latest.id, g)} · 第 ${roundNumber(latest.phase, latest.round)} 轮${latest.gain ? `　+${latest.gain} 分` : ''}</strong>
@@ -745,25 +745,25 @@ function supplyStatus(s, g, compact) {
     ${s.white ? `<span class="white-die" aria-label="本轮白骰 ${s.white} 点">白骰${die(s.white, 'mini white-roll')}</span>` : ''}
     ${compact ? shipSummary(s, g) : '<span class="supply-label">投货与顺位</span>' + icon('arrow', 14)}</button>`
 }
-export function phaseSupply(s) {
+export function phaseSupply(s, compact = false) {
   const supply = s.phaseGoods.map((good, i) => {
-    const now = i + 1 === s.round
-    const status = now ? '本轮' : i + 1 < s.round ? '已投' : '待投'
-    return `<li class="${now ? 'supply-now' : i + 1 < s.round ? 'supply-past' : ''}"${now ? ' aria-current="step"' : ''}>
-      <small>第 ${i + 1} 轮</small><img src="assets/goods/${good + 1}.webp" alt="${good + 1} 号货物">
-      <span>${good + 1}号 ${status}</span></li>`
+    const round = i + 1, points = good + 1
+    const now = round === s.round
+    const status = now ? '本轮' : round < s.round ? '已投' : '待投'
+    const label = now ? '本轮' : compact ? `${round}轮` : `第 ${round} 轮`
+    const tag = compact ? 'span' : 'li'
+    return `<${tag} class="${now ? 'supply-now' : round < s.round ? 'supply-past' : ''}"${now ? ' aria-current="step"' : ''}
+      aria-label="第 ${round} 轮货物 ${points} 点，${status}">
+      <small>${label}</small><img src="assets/goods/${points}.webp" alt=""><b>${points}点</b></${tag}>`
   }).join('')
+  if (compact)
+    return `<button class="phase-line" data-cmd="supply" aria-haspopup="dialog">货物点数${supply}</button>`
   return `<ol class="round-supply">${supply}</ol>`
 }
 function publicTracks(s, g, trackView) {
-  const preview = s.round < 5 ? '<button data-cmd="phase-dice" aria-haspopup="dialog">预看骰子 ›</button>' : '<strong>末轮</strong>'
-  const goods = s.phaseGoods.map((good, i) =>
-    `<span class="${i + 1 < s.round ? 'past' : ''}"${i + 1 === s.round ? ' aria-current="step"' : ''} aria-label="第 ${i + 1} 轮投 ${good + 1} 号货物">
-      <img src="assets/goods/${good + 1}.webp" alt="">${good + 1}</span>`).join('')
   return `<div class="public-tracks">${g.count > 2 && trackView === 'full' ? shipTrack(s, g) : ''}
-    <div class="phase-line"><button data-cmd="supply" aria-haspopup="dialog">${phases[s.phase - 1]} 投货${goods}</button>
-      ${preview}</div>
-    <section aria-label="本阶段投货"><h3>${icon('box', 15)}${phases[s.phase - 1]} 阶段投货 <small>本轮投入 ${s.white} 号仓</small>${preview}</h3>${phaseSupply(s)}</section></div>`
+    ${phaseSupply(s, true)}
+    <section aria-label="本阶段投货"><h3>${icon('box', 15)}${phases[s.phase - 1]} 阶段货物点数 <small>本轮投入 ${s.white} 号仓</small></h3>${phaseSupply(s)}</section></div>`
 }
 export function market(s, selected, human, method, g, trackView = 'full') {
   const hints = decisionHints(s, selected, human, -1, method === 'buy')

@@ -37,26 +37,25 @@ function call(
   })
   return { status, data: JSON.parse(stdout) }
 }
-test('Opt-in dice preview matches played rounds, stops at five and stays out of AI requests', () => {
+test('The five public goods match each delivery without exposing future dice', () => {
   for (const count of [2, 4]) {
     const history = []
     const config = [2, 7, ...Array(count).fill(1), ...Array(count).fill(-1)]
-    const play = (mode, preview = false) => call(mode, history, config, 1, count, 35, preview ? ['--phase-dice'] : [])
-    assert.equal(play(1, true).status, 1)
-    assert.equal(play(2, true).status, 1)
-    const { data: forecast } = play(0, true)
-    assert.deepEqual(forecast.rolls.map(r => r.round), [2, 3, 4, 5])
+    const play = (mode, flags) => call(mode, history, config, 1, count, 35, flags)
+    for (const mode of [0, 1, 2]) assert.equal(play(mode, ['--phase-dice']).status, 1)
     let state = play(0).data
-    assert.ok(!('rolls' in state))
-    for (const row of forecast.rolls) {
-      while (state.round < row.round && history.length < 200) {
+    const goods = state.phaseGoods
+    assert.equal(goods.length, 5)
+    for (let round = 1; round <= 5; ++round) {
+      while (state.round < round && history.length < 200) {
         state = play(2).data
-        assert.ok(!('rolls' in state))
         history.push(state.choice)
       }
       assert.equal(state.phase, 1)
-      assert.deepEqual(row, { round: state.round, white: state.white, dice: state.players.map(p => p.dice) })
-      assert.deepEqual(play(0, true).data.rolls, forecast.rolls.slice(row.round - 1))
+      assert.equal(state.round, round)
+      assert.ok(!('rolls' in state))
+      assert.deepEqual(state.phaseGoods, goods)
+      assert.ok(state.depotGoods[state.white - 1][goods[round - 1]] > 0)
     }
   }
 })

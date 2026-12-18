@@ -425,10 +425,13 @@ test('Phone supply button shows the white die and opens the ship lanes in track 
   table.click('supply')
   assert.match(table.modalHtml, /class="ship-track"/)
   assert.deepEqual(trackOrder(table.modalHtml), table.state.track)
-  assert.ok(table.modalHtml.includes(`本轮白骰将货物送入 ${table.state.white} 号仓`))
-  assert.match(table.modalHtml, /data-cmd="phase-dice"/)
-  assert.match(table.html, /预看骰子/)
-  assert.ok(!table.requests.some(request => request.phaseDice))
+  assert.ok(table.modalHtml.includes(`本轮白骰将 ${table.state.phaseGoods[0] + 1} 点货物送入 ${table.state.white} 号仓`))
+  for (const html of [table.html, table.modalHtml]) {
+    assert.match(html, /货物点数/)
+    table.state.phaseGoods.forEach((good, i) => assert.ok(html.includes(`第 ${i + 1} 轮货物 ${good + 1} 点`)))
+    assert.doesNotMatch(html, /phase-dice|预看骰子/)
+  }
+  assert.equal(table.requests.length, 1)
   assert.deepEqual(table.history, [])
 })
 

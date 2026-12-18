@@ -212,43 +212,39 @@
 /* Keep all five shipments on one line when space for the depots is tight. */
 .phase-line {
   display: none;
+  width: 100%;
   height: clamp(24px, 3.4dvh, 32px);
+  padding: 0 3px;
   align-items: center;
+  white-space: nowrap;
   font: 600 12px/1.2 var(--sans);
   color: #584631;
 }
-.phase-line button, .phase-line span {
+.phase-line span {
   display: flex;
+  flex: 1;
   justify-content: center;
   gap: 3px;
   align-items: center;
-  white-space: nowrap;
+  padding-block: 2px;
+  border-radius: 4px;
+  font-size: 14px;
 }
-.phase-line button:first-child { flex: 1; justify-content: space-evenly; height: 100%; }
-.phase-line button:last-child {
-  height: 100%;
-  padding: 0 6px;
-  border-left: 1px solid var(--line);
-  color: var(--wine);
-  font-weight: 700;
-}
-.phase-line span { padding: 1px 4px; border-radius: 4px; font-size: 13px; }
+.phase-line small { font: 500 11px/1 var(--sans); }
 .phase-line img { width: 16px; height: 16px; border-radius: 2px; }
-.phase-line .past { opacity: .6; }
+.phase-line .supply-past { color: var(--muted); }
 .phase-line [aria-current] { background: var(--wine); color: white; }
-.public-tracks h3 [data-cmd="phase-dice"] {
-  color: var(--wine);
-  padding-inline: 4px;
-  font: 650 12px/1.6 var(--sans);
-  white-space: nowrap;
+@container (max-width: 420px) {
+  .phase-line img { display: none; }
+}
+@container (max-width: 330px) {
+  .phase-line span { gap: 2px; font-size: 13px; }
+}
+@container (max-width: 300px) {
+  .phase-line small { display: none; }
 }
 @container (max-width: 265px) {
   .public-tracks h3 small { display: none; }
-  .public-tracks h3 [data-cmd="phase-dice"] { margin-left: auto; }
-}
-@container (max-width: 305px) {
-  .phase-line span { padding-inline: 3px; }
-  .phase-line img { display: none; }
 }
 @media (min-width: 721px) and (max-width: 960px) and (max-height: 1140px),
        (min-width: 961px) and (max-width: 1200px) and (max-height: 850px) {
@@ -301,7 +297,6 @@
   .roster + .table-grid .ship-marker { width: 15px; height: 15px; }
   .roster + .table-grid .round-supply { gap: 2px; }
   .roster + .table-grid .round-supply :is(li, small) { font-size: 11px; }
-  .roster + .table-grid .round-supply span { word-break: keep-all; text-align: center; }
   .roster + .table-grid .round-supply small { white-space: nowrap; }
   .roster + .table-grid .round-supply .supply-past small::before { content: none; }
   .roster + .table-grid .black-market .depot-tiles { grid-auto-columns: minmax(0, 1fr); }
@@ -747,8 +742,6 @@
     .table-grid .market .depot .depot-id strong::before { content: attr(data-number); }
     .table-grid .market .depot-id .depot-status::before { font-size: 10px; }
     .table-grid .market .depot { padding-inline: 2px; }
-    .market .phase-line button:last-child { padding-inline: 3px; }
-    .market .phase-line span { padding-inline: 2px; }
   }
   @container market (max-height: 209px) {
     .market .black-label small { display: none; }
@@ -1023,13 +1016,13 @@
   padding: 1px;
 }
 #app #action-step .picker-trigger button,
-.action-picker .modal-head button, .preview-rolls {
+.action-picker .modal-head button {
   padding: 5px 10px;
   border-radius: 5px;
   min-height: 42px;
   font: 650 14px/1.3 var(--sans);
 }
-.picker-trigger button:not(.primary), .action-picker .modal-head button, .preview-rolls {
+.picker-trigger button:not(.primary), .action-picker .modal-head button {
   color: var(--wine);
   border: 1px solid #bda489;
   background: #fff9ee;
@@ -1103,24 +1096,4 @@
 }
 @media (max-width: 360px) {
   #app #action-step .action-picker .choice { padding: 4px; gap: 4px; }
-}
-.preview-rolls { margin-top: 12px; width: 100%; }
-.phase-dice { width: 100%; border-collapse: collapse; font: 600 13px/1.3 var(--sans); }
-.phase-dice :is(th, td) { text-align: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.phase-dice [aria-current] { color: var(--wine); background: #f6ebdc; }
-.phase-dice .die.mini {
-  width: clamp(20px, 6.5vw, 30px);
-  height: clamp(20px, 6.5vw, 30px);
-  background: var(--seat-color, white);
-  --pip: white;
-  border: 0;
-  padding: clamp(2px, 1vw, 4px);
-  border-radius: 5px;
-}
-.phase-dice .die + .die { margin-left: 2px; }
-.phase-dice .die.white-roll { --pip: #352e22; background: white; border: 1px solid #9b8c79; }
-.phase-dice .die.mini i { width: clamp(3px, 1vw, 4px); height: clamp(3px, 1vw, 4px); }
-@media (max-width: 380px) {
-  .modal-body:has(.phase-dice) { padding-inline: 8px; }
-  .phase-dice { font-size: 12px; }
 }

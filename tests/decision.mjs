@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { decisionHints } from '../web/decision.js'
 import { cargoConfirmation, cargoDetails, cargoOptions, cargoPicker } from '../web/cargo.js'
 import { followUp, noPlacementReason, placementReason } from '../web/preview.js'
-import { board, estate, hero, market, seats, turn } from '../web/view.js'
+import { board, estate, hero, market, phaseSupply, seats, turn } from '../web/view.js'
 
 function example() {
   const layout = [2, 3, 2, 5, 6].map((face, i) => [i, 0, face, 0])
@@ -242,7 +242,7 @@ test('Ship markers use current track rank even on a tie, and supply follows the 
   assert.deepEqual([...html.matchAll(/class="track-stop"><\/span><span class="ship-marker s(\d)" data-ship-seat="(\d)"/g)].map(m => m.slice(1)), [
     ['1', '1'], ['0', '0'],
   ])
-  assert.match(html, /B 阶段投货/)
+  assert.match(html, /B 阶段货物点数/)
   assert.match(html, /class="track-gap">同格先行</)
   assert.match(html, /class="track-name">菲利普</)
   s.players[1].ships = 0
@@ -252,14 +252,21 @@ test('Ship markers use current track rank even on a tie, and supply follows the 
   assert.match(ahead, /class="track-gap">落后 1 格</)
   assert.match(html, /本轮投入 6 号仓/)
   assert.match(html, /本轮白骰 6 点[^>]*>白骰<span class="die mini white-roll"[^>]*data-face="6"/)
-  assert.deepEqual([...html.matchAll(/<span>(\d)号 (已投|本轮|待投)<\/span>/g)].map(m => m.slice(1)), [
-    ['4', '已投'], ['3', '已投'], ['5', '本轮'], ['3', '待投'], ['2', '待投'],
-  ])
+  for (const compact of [true, false]) {
+    const row = phaseSupply(s, compact)
+    assert.deepEqual([...row.matchAll(/第 (\d) 轮货物 (\d) 点，(已投|本轮|待投)/g)].map(m => m.slice(1)), [
+      ['1', '4', '已投'], ['2', '3', '已投'], ['3', '5', '本轮'], ['4', '3', '待投'], ['5', '2', '待投'],
+    ])
+    assert.deepEqual([...row.matchAll(/<b>(\d)点<\/b>/g)].map(m => Number(m[1])), [4, 3, 5, 3, 2])
+    assert.match(row, /<small>本轮<\/small>.*<b>5点<\/b>/)
+  }
   Object.assign(s, { phase: 3, round: 1, phaseGoods: [0, 1, 2, 3, 4] })
   const newPhase = market(s, 0, true, undefined, g)
-  assert.match(newPhase, /C 阶段投货/)
-  assert.match(newPhase, /1号 本轮/)
-  assert.doesNotMatch(newPhase, /号 已投/)
+  assert.match(newPhase, /C 阶段货物点数/)
+  assert.match(newPhase, /第 1 轮货物 1 点，本轮/)
+  assert.doesNotMatch(newPhase, /点，已投/)
+  s.round = 5
+  assert.doesNotMatch(phaseSupply(s, true), /待投/)
 })
 
 test('Compact tables show the white die and a single ship marker per player in live rank order', () => {

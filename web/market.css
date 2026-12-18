@@ -54,6 +54,8 @@
 }
 .round-supply img { width: 24px; height: 24px; border-radius: 3px; }
 .round-supply small { font-size: 12px; }
+.round-supply b { font-size: 1.1em; white-space: nowrap; }
+.modal-body .round-supply b { font-size: 16px; }
 .round-supply li { border-style: dashed; }
 .round-supply .supply-now {
   border: 1px solid var(--wine);
@@ -372,7 +374,6 @@
   .duel-table .market .black-market { display: grid; grid-template-columns: minmax(68px, auto) 1fr; align-items: center; gap: 5px; padding: 4px 8px; }
   .duel-table .black-label { display: grid; justify-content: start; }
   .duel-table .black-label small { margin: 0; font-size: 12px; white-space: normal; max-width: 7em; }
-  .duel-table .round-supply li > span { white-space: nowrap; }
   /* Six goods types can accumulate in a depot across multiple phases. */
   .duel-table .depot-goods:has(> :nth-child(4)) {
     display: grid;
@@ -395,7 +396,6 @@
 @media (min-width: 961px) {
   @container (max-width: 400px) {
     .duel-table .round-supply li { grid-template-columns: minmax(0, 1fr); }
-    .duel-table .round-supply li > span { white-space: normal; }
   }
 }
 

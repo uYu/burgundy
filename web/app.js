@@ -170,7 +170,7 @@ function save() {
     }
   }
 }
-async function request(config, mode = 0, { signal, phaseDice } = {}) {
+async function request(config, mode = 0, { signal } = {}) {
   const r = await fetch('./api/game', {
     method: 'POST',
     signal,
@@ -183,7 +183,6 @@ async function request(config, mode = 0, { signal, phaseDice } = {}) {
       maps: config.maps,
       castles: config.castles,
       expansions: config.expansions,
-      ...(phaseDice ? { phaseDice } : {}),
       mode,
       level: mode === 1 ? 2 : config.level,
     }),
@@ -1231,42 +1230,16 @@ async function replay(step) {
       modal('对局回看', '<p>' + escape(e.message) + '</p>')
   }
 }
-async function showPhaseDice() {
-  // The last frame of an AI turn can still show the previous round.
-  const current = playback?.before ?? s
-  const history = g.history.slice(0, current.log.length)
-  const title = `${phases[current.phase - 1]} 阶段 · 后续骰子`
-  modal(title, '<p role="status" class="dice-loading">正在读取本阶段骰子…</p>')
-  const loading = content.querySelector('.dice-loading')
-  try {
-    const { phase, round, rolls } = await request({ ...g, history }, 0, { phaseDice: true })
-    if (!dialog.open || !loading.isConnected) return
-    if (phase !== current.phase || round !== current.round || !rolls)
-      throw Error('当前轮次已变化，请重新查看。')
-    const rows = [current, ...rolls].map(({ round, white, dice }) =>
-      `<tr${dice ? '' : ' aria-current="step"'}><th scope="row">${dice ? round : '本轮'}</th>
-        <td>${die(white, 'mini white-roll')}</td>${(dice ?? current.players.map(p => p.dice)).map((pair, id) =>
-          `<td class="s${id}">${pair.map(face => die(face, 'mini')).join('')}</td>`).join('')}</tr>`).join('')
-    modal(title, `<table class="phase-dice"><thead><tr><th>小轮</th><th>白骰</th>
-      ${current.players.map((_, id) => `<th>${seatName(id, g)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
-      <p class="muted">当前为第 ${round} 小轮。白骰决定投货仓号，玩家骰按原顺序显示。AI 不使用预览。</p>
-      <h3>${phases[phase - 1]} 阶段投货</h3>${phaseSupply(current)}`)
-  } catch (error) {
-    if (dialog.open && loading.isConnected) loading.textContent = error.message
-  }
-}
 function supply(s = inspection?.before ?? displayedState()) {
   modal(
-    '阶段投货与顺位',
-    shipTrack(s, g) +
-      `<p class="context-note white-die">${die(s.white, 'mini white-roll')} 本轮白骰将货物送入 ${s.white} 号仓。</p>` +
+    '货物点数与顺位',
+    `<h3>${phases[s.phase - 1]} 阶段 · 第 ${s.round}/5 轮</h3>` +
+      phaseSupply(s) +
+      `<p class="context-note white-die">${die(s.white, 'mini white-roll')} 本轮白骰将 ${s.phaseGoods[s.round - 1] + 1} 点货物送入 ${s.white} 号仓。</p>` +
+      shipTrack(s, g) +
       '<h3>本轮行动顺序</h3><p>' +
       s.order.map((i) => seatName(i, g)).join(' → ') +
-      `</p><h3>${phases[s.phase - 1]} 阶段投货</h3>` +
-      phaseSupply(s) +
-      (s.round < 5 ? '<button class="preview-rolls" data-cmd="phase-dice">预看本阶段后续骰子 ›</button>'
-        : '<p class="muted">已到本阶段最后一小轮。</p>') +
-      '<h3>颜色完成奖励</h3><div class="bonuses">' +
+      '</p><h3>颜色完成奖励</h3><div class="bonuses">' +
       colors
         .map((c, j) => {
           const holder = (k) => {
@@ -1712,9 +1685,6 @@ document.addEventListener('click', (e) => {
       break
     case 'supply':
       supply()
-      break
-    case 'phase-dice':
-      showPhaseDice()
       break
     case 'retry':
       aiPaused = false

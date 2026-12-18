@@ -249,36 +249,15 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
 }
 }
 
-// Within a phase, only revealRound consumes the game RNG. Never advance
-// the live state or pass future rolls to the search or normal snapshot.
-static void phaseDice(std::ostream& out, State preview) {
-    out << "{\"phase\":" << preview.phase << ",\"round\":" << preview.round << ",\"rolls\":[";
-    const int start = preview.round;
-    while (!preview.finished && preview.round < 5) {
-        if (preview.round != start) out << ',';
-        ++preview.round;
-        revealRound(preview);
-        out << "{\"round\":" << preview.round << ",\"white\":" << preview.whiteDie << ",\"dice\":";
-        array(out, preview.players, [&](const auto& player) { numbers(out, player.dice); });
-        out << '}';
-    }
-    out << "]}";
-}
-
 int main(int argc, char** argv) {
     try {
         MctsBudget budget;
         DuelSearch version = defaultDuelSearch;
         bool timeSpecified = false, reportStats = false, versionSpecified = false;
         int classicSteps = 0;
-        bool previewDice = false;
         unsigned tuningFlags = 0;
         for (int i = 1; i < argc; ++i) {
             const std::string_view option(argv[i]);
-            if (option == "--phase-dice") {
-                previewDice = true;
-                continue;
-            }
             if (option == "--search-stats") {
                 reportStats = true;
                 continue;
@@ -423,11 +402,6 @@ int main(int argc, char** argv) {
             play(s, legalActions(s), history[i], log);
         }
         s.replayClassic6 = false;
-        if (previewDice) {
-            if (mode) throw std::runtime_error("骰子预览仅限查看棋局。");
-            phaseDice(std::cout, s);
-            return 0;
-        }
         RootTrialStats stats;
         auto* report = reportStats && mode ? &stats : nullptr;
         const auto start = std::chrono::steady_clock::now();
