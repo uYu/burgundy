@@ -106,7 +106,7 @@ struct PlacementIndex {
 // Candidate moves and turn plans can copy this without cloning a random world.
 struct PublicState {
     int expansions = 0;
-    bool abilityModel = false;
+    bool abilityModel = false; // Offline self-play and seat swaps can explicitly select B.
     std::vector<Player> players;
     int active = 0, phase = 1, round = 1, whiteDie = 1;
     bool finished = false, bought = false;        // silver purchase

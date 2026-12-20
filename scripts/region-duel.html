@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__NAME__ 对__OPPONENT__ · 72 盘换座赛</title>
+<style>
+*{box-sizing:border-box}body{--wine:#632740;--green:#156c5d;--fg:#242d2b;--muted:#666c67;--rule:#e7e4dd;margin:0;background:#f6f5ef;color:var(--fg);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1160px;margin:0 auto;padding:24px 24px 48px}header,.line,.versus,.metrics{display:flex;align-items:center;justify-content:space-between;gap:10px}header{margin-bottom:16px;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:21px;letter-spacing:.02em}h2{font-size:17px}small,.note,footer{color:var(--muted);font-size:12px}.badge{font-size:12px;background:#e1efe6;color:#155f50;border-radius:16px;padding:5px 11px;font-weight:600}.warn{color:#8a430c;background:#ffebcf}
+section{background:white;border:1px solid var(--rule);border-radius:16px;padding:18px 21px;margin-bottom:14px;min-width:0}section>.line{margin-bottom:12px;flex-wrap:wrap}
+.hero{background:#472036;color:white;border:0;padding:20px 26px}.hero small,.hero .note{color:#e2ccd5}.hero .line{margin-bottom:6px}.hero strong{font-size:18px}
+.track{height:6px;border-radius:5px;background:#e6ece8;overflow:hidden}.track span{display:block;background:var(--green);height:100%;border-radius:5px}.hero .track{background:#70445a}.hero .track span{background:#87dbc5}
+.versus{display:grid;grid-template-columns:1fr auto 1fr;padding:17px 0;text-align:center}.team{font-size:18px;font-weight:600}.team small,.metrics small{display:block;font-weight:400}.big{font-size:clamp(37px,5.5vw,66px);font-weight:650;line-height:1.1;letter-spacing:-.035em}.big span{font-weight:300;color:#b99dab;font-size:.7em;margin:0 .3em}.new{color:#a3ead9}
+.metrics{border-top:1px solid #ffffff30;padding-top:14px;display:grid;grid-template-columns:repeat(4,1fr);text-align:center}.metrics b{font-size:21px}.metrics div+div{border-left:1px solid #ffffff24}.hero p{text-align:center;font-size:13px;padding-top:12px;color:#f4e1e7}
+.cards,.grid{display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{border-radius:10px;background:#f7f8f5;padding:12px}.card .line{font-size:12px}.card strong{font-size:20px;font-weight:650}.card .track{margin:7px 0}.card b{font-size:13px}.plus,.card strong:first-child{color:var(--green)}.minus,.card strong:last-child{color:var(--wine)}.card small{display:block}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}th,td{padding:8px 6px;border-bottom:1px solid var(--rule)}th{font-size:12px;font-weight:500;color:var(--muted)}td:first-child,th:first-child{text-align:left;padding-left:0}td:last-child,th:last-child{padding-right:0}tbody tr:last-child td{border:0}tbody tr:hover{background:#f8f8f5}.rule td{border-top:2px solid #d7d8d3}.fine{margin-top:12px}footer{padding:4px 2px}
+@media(max-width:900px){.cards{grid-template-columns:1fr 1fr}.grid{display:block}}
+@media(max-width:580px){main{padding:14px 10px}section,.hero{padding:14px 12px;border-radius:12px}h1{font-size:18px}h2{font-size:15px}.team{font-size:14px}.team small{font-size:11px}.hero strong{font-size:15px}.hero p,td{font-size:12px}.metrics b{font-size:17px}.metrics{gap:5px}.metrics small{font-size:11px}.card{padding:9px}.cards{gap:6px}.card .line{gap:2px}.card strong{font-size:17px}.line{flex-wrap:wrap}.hero .line{gap:5px}.card small{font-size:11px}}
+</style>
+<main>
+<header><h1>__NAME__ 对__OPPONENT__ · 换座赛</h1><div class="line"><small id="updated"></small><span class="badge" id="status"></span></div></header>
+<section class="hero" id="summary"></section>
+<section id="courts"></section>
+<div class="grid">
+<section><div class="line"><h2>分组战绩</h2><small>从 __NAME__ 看</small></div><div class="scroll" id="groups"></div><p class="note fine">同一开局打两盘，固定地图、推荐起点和先后手，交换模型。总分相同时按引擎破平规则计胜。</p></section>
+<section><div class="line"><h2>得分与搜索</h2><small>只统计完赛对局</small></div><div class="scroll" id="stats"></div><p class="note fine">区域大小分与完工阶段奖励分开统计。每步模拟和搜索用时只计实际展开模拟的决策。强制行动和终局求解可提前结束。</p></section>
+</div>
+<section><div class="line"><h2>按开局核对换座结果</h2><small>比分顺序均为 __NAME__ ∶ __OPPONENT__</small></div><div class="scroll" id="history"></div></section>
+<footer id="footer"></footer>
+</main>
+<script>
+const d=__MATCH__
+const byId=id=>document.getElementById(id)
+const put=(id,html)=>byId(id).innerHTML=html
+const {games,config,pairs,status}=d, live=d.live.filter(Boolean)
+const running=status==='running', done=status==='finished', stale=running&&Date.now()/1000-d.now>25
+const n=games.length, total=72
+const sum=(a,fn)=>a.reduce((s,x)=>s+fn(x),0)
+const avg=(a,fn)=>a.length?sum(a,fn)/a.length:NaN
+const fmt=(x,k=1)=>Number.isFinite(x)?x.toFixed(k):'—'
+const pct=x=>Number.isFinite(x)?fmt(x*100)+'%':'—'
+const delta=(x,k=1)=>'<b class="'+(x>0?'plus':x<0?'minus':'')+'">'+(x>0?'+':'')+fmt(x,k)+'</b>'
+const time=(t,short=false)=>new Date(t*1000).toTimeString().slice(0,short?5:8)
+const duration=t=>Math.floor(t/60)+' 分 '+String(Math.floor(t%60)).padStart(2,'0')+' 秒'
+const win=g=>g.win, margin=g=>g.scores[0]-g.scores[1], wins=sum(games,win)
+const first=g=>g.first===g.seat, same=g=>g.boards[0]===g.boards[1]
+const map=i=>d.labels[i-1], mode=g=>g.mask?'开扩展':'关扩展'
+const track=p=>'<div class="track"><span style="width:'+100*p+'%"></span></div>'
+const table=(headers,rows)=>'<table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr class="'+(r.rule?'rule':'')+'">'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>'
+const meanTime=n?avg(games,g=>g.seconds):142*config.ms/1000
+const queue=d.live.map(g=>g?Math.max(2,meanTime-g.seconds):0)
+for(let i=n+live.length;i<total;i++)queue[queue.indexOf(Math.min(...queue))]+=meanTime
+const eta=d.now+Math.max(...queue)
+const finish=done?'结束于 '+time(d.now):running&&!stale?'预计 '+time(eta,true)+' 左右结束':'暂无结束时间预计'
+put('updated','更新于 '+time(d.now)+(running?' · 5 秒刷新':''))
+put('status',stale?'更新延迟，请检查进程':({running:'比赛中',finished:'已完赛',paused:'已暂停',error:'任务异常'})[status])
+if(stale||(!running&&!done))byId('status').className='badge warn'
+const small=(label,text)=>'<div><small>'+label+'</small><b>'+text+'</b></div>'
+const pairCount=x=>pairs.filter(p=>p[0]===x).length
+const pairText='换座完成 '+pairs.length+' / 36 组　·　__SHORT__ 双胜 '+pairCount(1)+'　各胜一盘 '+pairCount(.5)+'　双负 '+pairCount(0)
+const interval=d.ci?'<p>按开局配对的 95% 区间　胜率 '+d.ci[0].map(pct).join(' 至 ')+'　·　场均净胜分 '+d.ci[1].map(x=>fmt(x,2)).join(' 至 ')+'</p>':''
+put('summary','<div class="line"><strong>已完赛 '+n+' / 72 盘　'+pct(n/total)+'</strong><small>已用 '+duration(d.now-d.started)+'　·　'+finish+'</small></div>'+track(n/total)+
+'<div class="versus"><div class="team new">__NAME__<small>__COLUMNS__ 列 · '+(n?fmt(avg(games,g=>g.scores[0]))+' 分/盘':'等待首盘')+'</small></div><div class="big"><b class="new">'+wins+'</b><span>∶</span>'+(n-wins)+'</div><div class="team">__OPPONENT__<small>125 列 · '+(n?fmt(avg(games,g=>g.scores[1]))+' 分/盘':'等待首盘')+'</small></div></div>'+
+'<div class="metrics">'+small('__SHORT__ 胜率',pct(avg(games,win)))+small('场均净胜分',(avg(games,margin)>0?'+':'')+fmt(avg(games,margin),2))+small('活跃对局',live.length+' / '+config.jobs)+small('每步预算',config.ms/1000+' 秒')+'</div><p>'+pairText+'</p>'+interval)
+byId('courts').hidden=!live.length
+put('courts','<div class="line"><h2>正在进行</h2><small>左侧为 __NAME__，实时分数不计入总战绩</small></div><div class="cards">'+live.map(g=>{
+const who=g.maps?map(g.maps[g.seat])+' 图'+(first(g)?'先手':'后手'):'准备中'
+const opp=g.maps?map(g.maps[1-g.seat])+' 图':'准备中'
+return '<div class="card"><div class="line"><b>第 '+g.game+' 盘</b><small>'+mode(g)+' · '+g.steps+' 步</small></div><div class="line"><strong>'+g.scores[0]+'</strong><small>'+g.round+' / 25 轮</small><strong>'+g.scores[1]+'</strong></div>'+track(g.round/25)+'<div class="line"><small>'+who+'</small><small>'+opp+'</small></div></div>'
+}).join('')+'</div>')
+const group=(name,pred,max=18)=>{
+const a=games.filter(pred),w=sum(a,win)
+return [name,a.length+' / '+max,w+' 胜 '+(a.length-w)+' 负',pct(avg(a,win)),delta(avg(a,margin))]
+}
+const detail=[true,false].flatMap(eq=>[false,true].map(on=>group((eq?'同图':'异图')+' · '+(on?'开':'关')+'扩展',g=>same(g)===eq&&Boolean(g.mask)===on)))
+detail.push(group('__SHORT__ 先手',first,36),group('__SHORT__ 后手',g=>!first(g),36))
+detail[4].rule=true
+put('groups',table(['对局','完赛','__SHORT__ 战绩','胜率','净胜分/盘'],detail))
+const stat=(name,fn,k=1)=>{
+const x=fn(0), y=fn(1)
+return [name,fmt(x,k),fmt(y,k),delta(x-y,k)]
+}
+const scores=side=>avg(games,g=>g.scores[side])
+const points=j=>side=>avg(games,g=>g.stats[side][j])
+const perSearch=(j,div)=>side=>sum(games,g=>g.stats[side][j])/sum(games,g=>g.stats[side][0])/div
+put('stats',table(['平均值','__SHORT__','__OPPONENT__','差值'],[
+stat('终局总分',scores,2),stat('区域大小分',s=>points(3)(s)-points(4)(s)),stat('完工阶段奖励',points(4)),stat('满色奖励',points(5)),stat('每步模拟次数',perSearch(1,1),0),stat('每步用时 (ms)',perSearch(2,1000))
+]))
+const score=g=>!g?'待开赛':g.win===undefined?'第 '+g.round+' 轮':'<b class="'+(g.win?'plus':'minus')+'">'+g.scores.join(' ∶ ')+' '+(g.win?'胜':'负')+'</b>'
+const all=[...games,...live], seeds=[...new Set(all.map(g=>g.seed))].sort((a,b)=>b-a)
+put('history',seeds.length?table(['组别','种子','先手图 / 后手图','板块','__SHORT__ 先手','__SHORT__ 后手','平均净胜分'],seeds.map(s=>{
+const list=all.filter(g=>g.seed===s), g=list[0], completed=list.filter(g=>g.win!==undefined)
+return [Math.ceil(g.game/2),s,g.boards.map(map).join(' / '),mode(g),score(list.find(r=>r.maps&&first(r))),score(list.find(r=>r.maps&&!first(r))),completed.length===2?delta(avg(completed,margin)):'—']
+})):'等待开局')
+const setup=config.models[1]==='aligned-125'?'两边的训练样本、库存过滤和 125 列基础特征一致。区域增强版额外使用 18 列区域特征。':config.models[0]==='refit-125'?'两边均使用 B 的 125 列特征。复训 B 只替换训练样本，未增加区域特征。':'区域增强版使用 B 的 125 列特征和新增的 18 列区域特征。'
+put('footer',setup+'开赛于 '+time(d.started)+'　·　异常重试 '+d.errors+' 次　·　双方使用相同搜索算法和每步预算。开扩展包含白城堡和新板块。完赛后按 36 个开局成对重采样 10,000 次，估计胜率和净胜分的 95% 区间。')
+document.title='__NAME__ '+wins+' ∶ '+(n-wins)+' __OPPONENT__ · '+n+'/72'
+if(running)setTimeout(()=>location.reload(),5000)
+</script>
+</html>

@@ -711,9 +711,9 @@ void abilityFeatures() {
 }
 
 void duelTreeValue() {
-    static_assert(defaultDuelSearch == DuelSearch::CatBoost && duel_weights::inputSize == 120);
+    static_assert(defaultDuelSearch == DuelSearch::CatBoost && duel_weights::inputSize == 143);
     // Round 6 of the map 5 replay in test_duel_tree.py. The reference
-    // correction comes from the original CatBoost model in both orientations.
+    // correction comes from the 143-column region model in both orientations.
     State s = newGame(2, 330009, {5, 5}, {-2, -2});
     for (int index : {3, 3, 17, 4, 4, 7, 1, 1, 4, 3, 5, 7, 0, 3, 15, 9, 2, 2, 3, 0, 10, 2, 3, 1})
         apply(s, legalActions(s).at(index));
@@ -723,7 +723,13 @@ void duelTreeValue() {
     check(s.phase == 2 && s.round == 1 && std::abs(planningMargin(s) - 15.93780494) < 1e-8,
           "Tree replay is not at the reference round");
     const double delta = correction(s);
-    check(std::abs(delta - 3.631364336900943) < 1e-8, "Native tree differs from CatBoost prediction");
+    check(std::abs(delta - 1.7439089162732055) < 1e-8, "Native tree differs from region CatBoost prediction");
+    // Independent Python estimates for a base board, an expansion board,
+    // and a mixed opening with both tile modules enabled.
+    check(std::abs(catBoostMargin(newGame(2, 73000001, {8,8}, {7,31})) + 1.3073724269934446) < 1e-8 &&
+          std::abs(catBoostMargin(newGame(2, 73000002, {17,17}, {6,24})) + 2.4301529317351003) < 1e-8 &&
+          std::abs(catBoostMargin(newGame(2, 73000055, {12,3}, {14,28}, NewTiles | WhiteCastles))
+                   + 10.114729839282386) < 1e-8, "Unexpected live duel evaluator");
     check(correction(publicSearchWorld(s, 13)) == delta, "Tree value depends on hidden draw order");
     std::swap(s.players[0], s.players[1]);
     s.active = 1 - s.active;
@@ -1383,7 +1389,7 @@ void expansionRules() {
         check(int(bags[4].size()) == 40 + 6*white && int(bags[5].size()) == 20 + 2*extra + white &&
               int(bags[6].size()) == 40 + 2*extra + 2*white, "Wrong expansion bag sizes");
         State s = newGame(2, 714, {}, {}, flags);
-        check(s.abilityModel == bool(flags) && s.depots[6].size() == 4 + unsigned(bool(flags & Inns)),
+        check(!s.abilityModel && s.expansions == flags && s.depots[6].size() == 4 + unsigned(bool(flags & Inns)),
               "Incorrect opening module selection");
         for (int phase = 2; phase <= 5; ++phase) {
             s.phase = phase;
@@ -1498,7 +1504,8 @@ void expansionRules() {
           board(18)[0].die == 2 && board(18)[18].die == 3, "Incorrect expansion identifiers or dice");
     mixed.players[0].storage = {{Color::Building, Crane}, {Color::Knowledge, 29}, {Color::Inn}};
     check(std::isfinite(duelTreeCorrection(mixed, planningMargin(mixed))), "Invalid expansion model prediction");
-    check(newGame(2, 4, {10, 1}).abilityModel && !newGame(2, 4).abilityModel, "Board-driven model selection");
+    check(!newGame(2, 4, {10, 1}).abilityModel && !newGame(2, 4).abilityModel,
+          "Map choice must not switch the region model back to B");
 }
 
 struct Timing {

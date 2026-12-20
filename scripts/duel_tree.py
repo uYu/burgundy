@@ -1,15 +1,16 @@
 """Boosted correction of the long-range duel estimate using completed replays."""
 import argparse
+from contextlib import closing
 import csv
 import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 
 import numpy as np
-from catboost import CatBoostRegressor, Pool
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = 'round-v1'
@@ -59,30 +60,56 @@ def replay_key(game):
     castles = game.get('castles', [game.get('castle', -1)] * 2)
     if len(castles) != 2 or not 0 <= game['seed'] <= 0xffffffff:
         raise ValueError('Invalid castles or seed')
-    key = (game['seed'], game['map'], *castles, len(game['history']), *game['history'])
+    classic = game.get('classicSteps', 0)
+    if type(classic) is not int or not 0 <= classic <= len(game['history']):
+        raise ValueError('Invalid classic replay length')
+    prefix = (-2, classic) if classic else ()
+    key = (game['seed'], game['map'], *castles, *prefix, len(game['history']), *game['history'])
     if any(not isinstance(x, int) or isinstance(x, bool) for x in key):
         raise ValueError('Invalid replay tokens')
     return key
 
 
+def records(root):
+    if root.suffix == '.sqlite' and root.is_file():
+        # Read committed, verified games only. Every field here is in seat order.
+        with closing(sqlite3.connect(root.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            run = db.execute('SELECT config FROM run WHERE id=1').fetchone()
+            if not run or json.loads(run[0]).get('schema') != 'ability-selfplay-v1':
+                raise ValueError(f'Unknown replay database in {root}')
+            rows = db.execute('SELECT seed,map0,map1,castle0,castle1,expansions,steps,history,score0,score1 '
+                              'FROM games ORDER BY seq')
+            for seed, a, b, x, y, mask, steps, moves, left, right in rows:
+                history = json.loads(moves)
+                if steps != len(history) or not 1 <= b <= 18 or mask not in (0, 3):
+                    raise ValueError(f'Invalid replay for seed {seed}')
+                key = replay_key(dict(seed=seed, map=a, castles=[x, y], history=history))
+                if a != b or mask:
+                    key = (*key[:4], -1, b, mask, *key[4:])
+                yield key, (left, right)
+        return
+    files = sorted(root.glob('game-*.json')) if root.is_dir() else [root]
+    for path in files:
+        game = json.loads(path.read_text())
+        if not game['finished'] or game['steps'] != len(game['history']):
+            raise ValueError(f'Incomplete game in {path}')
+        seats = game['seats']
+        if sorted(seats) != [0, 1]:
+            raise ValueError(f'Invalid seats or seed in {path}')
+        yield replay_key(game), tuple(game['scores'][seats.index(s)] for s in (0, 1))
+
+
 def read_games(paths):
     unique = {}
     for root in paths:
-        files = sorted(root.glob('game-*.json')) if root.is_dir() else [root]
-        if not files:
-            raise ValueError(f'No replays in {root}')
-        for path in files:
-            game = json.loads(path.read_text())
-            if not game['finished'] or game['steps'] != len(game['history']):
-                raise ValueError(f'Incomplete game in {path}')
-            seats = game['seats']
-            if sorted(seats) != [0, 1]:
-                raise ValueError(f'Invalid seats or seed in {path}')
-            key = replay_key(game)
-            scores = tuple(game['scores'][seats.index(s)] for s in (0, 1))
+        found = False
+        for key, scores in records(root):
+            found = True
             if key in unique and scores != unique[key]:
-                raise ValueError(f'Conflicting scores in {path}')
+                raise ValueError(f'Conflicting scores in {root}')
             unique[key] = scores
+        if not found:
+            raise ValueError(f'No replays in {root}')
     return unique
 
 
@@ -113,6 +140,7 @@ def correction(model, x):
 
 
 def explain(binary, path, number, model):
+    from catboost import Pool
     # No scores, final results, policy identities or moves after this round
     # are used. A prefix ending just before the first move is sufficient.
     key = replay_key(json.loads(path.read_text()))
@@ -155,6 +183,7 @@ def metrics(seeds, x, y, prediction):
 
 
 def train(directory, seeds, x, y):
+    from catboost import CatBoostRegressor
     groups = np.array([split(int(seed)) for seed in seeds])
     fit, dev, test = [groups == k for k in ('train', 'validation', 'test')]
     if not all(np.any(m) for m in (fit, dev, test)):
@@ -187,7 +216,7 @@ def main():
     parser.add_argument('--reader', type=Path, help='use a prebuilt replay executable')
     parser.add_argument('--output', type=Path, help='save external metrics and predictions here')
     parser.add_argument('--round', type=int, choices=range(1, 26), help='predict at start of round 1..25')
-    parser.add_argument('games', type=Path, nargs='+', help='duel-series files or directories')
+    parser.add_argument('games', type=Path, nargs='+', help='duel-series JSON files/directories or a collection .sqlite')
     args = parser.parse_args()
     if args.command == 'evaluate' and (not args.output or args.output.resolve() == args.dir.resolve()):
         parser.error('evaluate requires --output separate from --dir')
@@ -197,6 +226,7 @@ def main():
     work.mkdir(exist_ok=True, parents=True)
     spec = args.dir / 'model.json'
     if args.command != 'train':
+        from catboost import CatBoostRegressor
         metadata = json.loads(spec.read_text())
         if metadata['schema'] != SCHEMA or len(FEATURES) != metadata['columns']:
             raise ValueError('Feature schema mismatch')

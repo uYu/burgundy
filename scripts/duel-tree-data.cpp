@@ -45,15 +45,27 @@ int main(int argc, char** argv) {
             std::istringstream record(line);
             std::uint32_t seed;
             int map, a, b, steps;
-            if (!(record >> seed >> map >> a >> b >> steps) || map < 1 || map > 9 ||
-                a < -2 || a >= 37 || b < -2 || b >= 37 || steps < 0 || steps > 2000)
+            if (!(record >> seed >> map >> a >> b >> steps))
                 throw std::runtime_error("invalid replay header");
-            State s = newGame(2, seed, {map, map}, {a, b});
+            // -2 marks the saved prefix played under the old knowledge 6
+            // rule. -1 supplies a second board and expansion mask.
+            int other = map, expansions = 0, classicSteps = 0;
+            if (steps == -2 && !(record >> classicSteps >> steps))
+                throw std::runtime_error("missing classic replay length");
+            if (steps == -1 && !(record >> other >> expansions >> steps))
+                throw std::runtime_error("missing expanded replay header");
+            if (map < 1 || map > boardCount || other < 1 || other > boardCount ||
+                (expansions != 0 && expansions != (NewTiles | WhiteCastles)) ||
+                a < -2 || a >= 37 || b < -2 || b >= 37 || steps < 0 || steps > 2000 ||
+                classicSteps < 0 || classicSteps > steps)
+                throw std::runtime_error("invalid replay configuration");
+            State s = newGame(2, seed, {map, other}, {a, b}, expansions);
             int round = 0;
             std::ostringstream rows;
             rows << std::setprecision(10);
             int step = 0;
             for (; !s.finished; ++step) {
+                s.replayClassic6 = step < classicSteps;
                 const int current = 5 * (s.phase - 1) + s.round;
                 const bool start = current != round;
                 if (start) {

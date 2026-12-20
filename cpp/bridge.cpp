@@ -408,8 +408,10 @@ int main(int argc, char** argv) {
         int choice=mode?choose_action(s,level,budget,version,report):-1;
         const auto elapsed = std::chrono::steady_clock::now() - start;
         if(mode==2 && choice>=0) play(s,legalActions(s),choice,log);
+        const bool expandedCatalog = custom == 2 ||
+            std::any_of(maps.begin(), maps.end(), [](int id){ return id > originalBoards; });
         snapshot(std::cout,s,log,choice,report,std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count(),
-                 custom == 2 || s.abilityModel ? boardCount : originalBoards);
+                 expandedCatalog ? boardCount : originalBoards);
     } catch (const std::exception& e) {
         std::cout << "{\"error\":";
         quoted(std::cout,e.what());

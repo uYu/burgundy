@@ -63,9 +63,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--ability', action='store_true', help='Export the B model for expansion games')
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument('--ability', action='store_true', help='Export the original 125-column B model')
+    variant.add_argument('--region', action='store_true', help='Export the 143-column live region model')
     args = parser.parse_args()
-    if args.ability:
+    if args.region:
+        export(args.directory, args.output, 'exploratory-v1-layout', 143)
+    elif args.ability:
         export(args.directory, args.output, 'ability-v1-b', 125, 'ability_weights')
     else:
         export(args.directory, args.output)

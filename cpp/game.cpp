@@ -424,7 +424,6 @@ State newGame(int count, std::uint32_t seed, const std::vector<int>& maps,
     s.rng.seed(seed);
     s.players.resize(count);
     s.expansions = expansions;
-    s.abilityModel = expansions || std::any_of(maps.begin(), maps.end(), [](int id){ return id > originalBoards; });
     s.bags = supply(expansions);
     for (auto& bag : s.bags) shuffle(bag, s.rng);
     for (int g = 0; g < 6; ++g)

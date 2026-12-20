@@ -76,8 +76,8 @@ def run(args):
         (out / 'features.json').write_text(json.dumps(dict(zip(names[columns], importance)), indent=2) + '\n')
         print(key, len(columns), meta['trees'], {g: r['overall']['tree_mae'] for g, r in report.items()}, flush=True)
 
-        # A is the deployed reference. Require the refit to reproduce it.
-        flags = []
+        # Keep the historical F120 reference independent of the live model.
+        flags = ['-DBURGUNDY_F120_MODEL']
         if key != 'a':
             export(out, out / 'ability-weights.hpp', schema, len(columns))
             flags = ['-DBURGUNDY_ABILITY_MODEL', '-I' + str(out)]

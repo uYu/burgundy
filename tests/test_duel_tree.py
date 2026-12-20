@@ -20,7 +20,7 @@ HISTORY = [
     8, 3, 1, 19, 12, 6, 2, 0, 5, 0, 13, 6, 27, 10, 4, 1, 14, 9, 11, 8, 4, 30, 0,
     12, 7, 0, 25, 3, 0, 9, 2, 0, 13, 1, 5, 13, 0, 4, 23, 13, 16, 7,
 ]
-GAME = dict(seed=330009, map=5, castles=[-2, -2], history=HISTORY, steps=len(HISTORY),
+GAME = dict(seed=330009, map=5, castles=[-2, -2], history=HISTORY, steps=len(HISTORY), classicSteps=len(HISTORY),
             seats=[1, 0], scores=[199, 225], finished=True)
 
 
@@ -44,6 +44,14 @@ class ReplayTest(unittest.TestCase):
         wrong = {tree.replay_key(GAME): (199, 225)}
         with self.assertRaises(ValueError):
             tree.replay(self.binary, wrong)
+
+    def test_legacy_purchase_prefix(self):
+        modern = dict(GAME, classicSteps=0)
+        self.assertEqual(tree.replay_key(modern)[4], len(HISTORY))
+        self.assertEqual(tree.replay_key(GAME)[4:7], (-2, len(HISTORY), len(HISTORY)))
+        for invalid in (-1, True, len(HISTORY) + 1):
+            with self.assertRaises(ValueError):
+                tree.replay_key(dict(GAME, classicSteps=invalid))
 
     def test_no_future_information(self):
         first = dict(seed=GAME['seed'], map=5, castles=[-2, -2], history=HISTORY[:24])

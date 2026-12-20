@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>通用能力模型 B · 采集进度</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f5f0;color:#2c2227;font:14px/1.55 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1100px;margin:auto;padding:32px 24px 48px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.6px}h2{font-size:17px;margin-bottom:12px}small,.muted,footer{color:#74696c;font-size:12px}
+#state{color:#16614f;background:#e2f0e9;border-radius:30px;font-weight:650;padding:6px 14px}#state.warn{background:#ffe2c5;color:#862f13}
+.summary{background:#512437;color:white;border-radius:16px;margin:22px 0;padding:20px 25px}.summary small{color:#f1dbd9}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}.metrics b{display:block;font-size:30px;font-weight:550;line-height:1.4}
+.track{background:#efeae5;border-radius:9px;overflow:hidden;height:6px;margin:6px 0}.track>i{height:100%;display:block;background:#8f3954;border-radius:9px}
+.summary .track{background:#754255;margin:10px 0}.summary i{background:#edc58a}section{background:#fff;border:1px solid #e8e0d8;padding:20px;border-radius:14px;margin-bottom:16px}
+.columns{display:grid;grid-template-columns:1fr 1fr;gap:16px}.workers{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 22px}.worker{min-width:0}.worker b{font-size:13px}.worker .track>i{background:#296f65}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:right;padding:6px 4px;border-bottom:1px solid #eee9e4}th{font-weight:500;color:#776b68}td:first-child,th:first-child{text-align:left}tr:last-child td{border:0}
+#coverage p{margin-top:8px}#maps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 22px;margin-top:12px}.map{display:grid;grid-template-columns:44px repeat(4,1fr);gap:4px;align-items:center}.map>span{border-radius:5px;text-align:center;padding:4px 0;font-weight:600}.map small{display:block;color:inherit;font-size:11px;font-weight:400}
+footer{padding:0 4px}#info{margin-top:4px}
+@media(max-width:790px){.workers,.metrics,#maps{grid-template-columns:1fr 1fr}.columns{display:block}main{padding:18px 14px}section,.summary{padding:16px}.metrics b{font-size:25px}h1{font-size:22px}}
+@media(max-width:540px){#maps{grid-template-columns:1fr}.workers{gap:16px 10px}.worker b,.worker small{font-size:11px}section{padding:12px}.map{grid-template-columns:46px repeat(4,1fr)}}
+</style>
+<main>
+<header><div><h1>通用能力模型 B · 自对局采集</h1><p class="muted" id="info"></p></div><span id="state"></span></header>
+<div class="summary"><div class="metrics" id="metrics"></div><div id="timeline"></div></div>
+<section><div class="row"><h2 id="active">正在对局</h2><small>按先手、后手排列，地图后的数字为起始格</small></div><div id="workers" class="workers"></div></section>
+<div class="columns">
+<section><h2>开局覆盖</h2><div id="coverage"></div></section>
+<section><h2>扩展板块流向</h2><table><thead><tr><th>种类</th><th>进入市场</th><th>被拿取</th><th>已铺下</th></tr></thead><tbody id="tiles"></tbody></table><p class="muted" id="expanded"></p></section>
+</div>
+<section><div class="row"><h2>地图与起点</h2><small>格号从 1 开始 · 下方为使用该起点的席次</small></div><div id="maps"></div></section>
+<footer id="foot"></footer>
+</main>
+<script>
+const d=__DATA__
+const $=id=>document.getElementById(id),fmt=x=>Math.round(x).toLocaleString('zh-CN')
+const c=d.counts,n=c.games||0,conf=d.config,elapsed=Math.max(0,Math.min(d.now,d.deadline)-d.started)
+const running=d.status==='running',stale=running&&Date.now()/1000-d.now>30
+const stamp=t=>new Date(t*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
+const track=p=>'<div class="track"><i style="width:'+Math.min(100,100*p)+'%"></i></div>'
+$('state').textContent=stale?'超过 30 秒未更新':({running:'●  采集中',finished:'已结束',error:'采集中断',paused:'已暂停'})[d.status]
+$('state').className=stale||d.status==='error'?'warn':''
+$('info').textContent=conf.jobs+' 路并发 · 每步 '+conf.ms/1000+' 秒 · 共 '+conf.hours+' 小时 · 更新于 '+stamp(d.now)
+const rate=(c.recent||0)*3600/Math.max(1,Math.min(1800,elapsed)),frac=elapsed/(d.deadline-d.started)
+const ready=elapsed>=300&&n>0
+$('metrics').innerHTML=[['已复放核对 / 盘',fmt(n)],['可提取轮初局面',fmt(n*25)],['近期速度 / 盘每小时',ready?fmt(rate):'—'],['预计总盘数',d.status==='finished'?fmt(n):ready?fmt(n+rate*(d.deadline-d.now)/3600):'—']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')
+$('timeline').innerHTML='<div class="row"><span>时间进度　'+(100*frac).toFixed(1)+'%</span><small>'+(!ready&&running?'前 5 分钟暂不估算盘数':'按最近 30 分钟内的完赛速度估算')+'</small></div>'+track(frac)+'<div class="row"><small>开始　'+stamp(d.started)+'</small><small>截止　'+stamp(d.deadline)+'</small></div>'
+$('active').textContent='正在对局　'+d.live.filter(Boolean).length+' / '+conf.jobs
+$('workers').innerHTML=d.live.map((w,i)=>{
+ if(!w)return '<div class="muted">第 '+(i+1)+' 路　空闲</div>'
+ const seats=w.maps.map((m,j)=>d.boards[m-1].label+' · '+(w.castles[j]+1)).join('　对　')
+ return '<div class="worker"><div class="row"><b>'+seats+'</b><small>'+(d.now-w.updated>10?'延迟':w.mask?'扩展板块':'基础板块')+'</small></div>'+track((w.turn-1)/25)+'<div class="row"><small>第 '+w.turn+' 轮 · '+w.steps+' 步</small><b>'+w.scores.join(' ∶ ')+'</b></div><small>第 '+(i+1)+' 路　种子 '+w.seed+'</small></div>'
+}).join('')
+const unique=d.sites.reduce((s,m)=>s+Object.keys(m).length,0)
+$('coverage').innerHTML=[['地图与起点',unique,72],['同图起点组合 · 基础板块',d.grid[0],288],['同图起点组合 · 扩展板块',d.grid[1],288],['异图配对 · 区分先后手',d.mixed,306]].map(([k,v,t])=>'<p class="row"><span>'+k+'</span><b>'+v+' / '+t+'</b></p>'+track(v/t)).join('')+'<p class="muted">全起点 '+(c.grid||0)+' 盘　异图 '+(c.mixed||0)+' 盘　推荐对轮换 '+(c.anchor||0)+' 盘</p>'
+$('tiles').innerHTML=['白城堡','起重机','鹅','知识 27','知识 28','知识 29'].map((t,i)=>'<tr><td>'+t+'</td>'+[0,6,12].map(off=>'<td>'+fmt(d.tiles[i+off])+'</td>').join('')+'</tr>').join('')
+$('expanded').textContent='按枚计数，每 18 盘轮换采样配置。已开板块扩展 '+(c.expanded||0)+' 盘，占 '+(n?100*(c.expanded||0)/n:0).toFixed(1)+'%，计划约 62.3%。'
+const peak=Math.max(1,...d.sites.flatMap(m=>Object.values(m)))
+$('maps').innerHTML=d.boards.map((b,i)=>'<div class="map"><b>'+b.label+'</b>'+b.sites.map(x=>{
+ const v=d.sites[i][x]||0
+ return '<span style="background:rgba(42,120,103,'+(.035+.27*v/peak)+')"><small>'+ (x+1)+' 格</small>'+v+'</span>'
+}).join('')+'</div>').join('')
+$('foot').textContent='已记录 '+fmt(c.steps||0)+' 步　·　每次搜索平均 '+(c.searches?fmt(c.simulations/c.searches)+' 次模拟，'+fmt(c.search_us/c.searches/1000)+' 毫秒':'—')+'　·　异常重试 '+d.errors+' 次　·　games.sqlite '+(d.size/1048576).toFixed(2)+' MiB　·　仅统计完整对局。页面每 10 秒刷新。'
+if(running)setTimeout(()=>location.reload(),stale?30000:10000)
+</script>
+</html>
