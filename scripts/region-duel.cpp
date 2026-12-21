@@ -16,7 +16,7 @@ static_assert(duel_weights::inputSize == 143);
 
 namespace {
 #ifdef BURGUNDY_DEPTH_DUEL
-// Both seats use the production model. Only the candidate's search changes.
+// Both seats use the production model, with separate search policies.
 constexpr bool searchOnly = true;
 constexpr bool tuneTree = BURGUNDY_DEPTH_DUEL == 2 || BURGUNDY_DEPTH_DUEL == 3;
 constexpr bool turnSearch = BURGUNDY_DEPTH_DUEL == 1 || BURGUNDY_DEPTH_DUEL == 3;
@@ -76,10 +76,30 @@ void play(unsigned seed, int mFirst, int mSecond, int mask, int candidateSeat, i
         auto current = budget;
         if (seat != candidateSeat) current.time = std::chrono::milliseconds(opponentMs);
 #ifdef BURGUNDY_DEPTH_DUEL
-        if (seat == candidateSeat) {
+        if (BURGUNDY_DEPTH_DUEL >= 6 && BURGUNDY_DEPTH_DUEL <= 10) {
+            current.futureTurns = FutureTurns::Layered;
+            current.lastRoll = true;
+            if (BURGUNDY_DEPTH_DUEL == 9 || BURGUNDY_DEPTH_DUEL == 10) {
+                // Both profiles face the same first-turn-only width-eight opponent.
+                current.turnBeam = BURGUNDY_DEPTH_DUEL == 9 && seat == candidateSeat ? 16 : 8;
+                current.turnPace = TurnPace::All;
+                current.turnScope = BURGUNDY_DEPTH_DUEL == 10 && seat == candidateSeat
+                    ? TurnScope::NextRound : TurnScope::FirstTurn;
+            } else if (seat == candidateSeat) {
+                current.turnBeam = 8;
+                if (BURGUNDY_DEPTH_DUEL >= 7) current.turnPace = TurnPace::All;
+                if (BURGUNDY_DEPTH_DUEL == 8) current.turnScope = TurnScope::FirstTurn;
+            } else {
+                check(current.turnPace == TurnPace::Default && current.turnBeam == 4 && current.turnScope == TurnScope::All);
+            }
+        } else if (seat == candidateSeat) {
             if (tuneTree) current.tuning = {60, 80, 4, 6};
             if (turnSearch) current.futureTurns = FutureTurns::Standard;
             if (BURGUNDY_DEPTH_DUEL == 4) current.futureTurns = FutureTurns::Layered;
+            if (BURGUNDY_DEPTH_DUEL == 5) current.pureMcts = true;
+        } else if (BURGUNDY_DEPTH_DUEL == 5) {
+            current.futureTurns = FutureTurns::Layered;
+            current.lastRoll = true;
         }
 #endif
         RootTrialStats stats;
@@ -104,6 +124,19 @@ void play(unsigned seed, int mFirst, int mSecond, int mask, int candidateSeat, i
                       << ' ' << stats.thirdRoundPaths << ' ' << stats.thirdRoundCompared
                       << ' ' << stats.fourthRoundPaths << ' ' << stats.rootMoves << ' ' << stats.rootVisited
                       << ' ' << stats.fourthRoundCompared;
+#if defined(BURGUNDY_DEPTH_DUEL) && BURGUNDY_DEPTH_DUEL >= 7 && BURGUNDY_DEPTH_DUEL <= 10
+        if (BURGUNDY_DEPTH_DUEL >= 8) {
+            check(stats.wideTurnNodes[2] == 0);
+            check((BURGUNDY_DEPTH_DUEL == 10 && seat == candidateSeat) || stats.wideTurnNodes[1] == 0);
+            check(current.turnBeam > 4 || stats.wideTurnNodes[0] == 0);
+            check(current.turnBeam == 16 || stats.turnExtraTried[1] == 0);
+        }
+        for (int i = 0; i < (BURGUNDY_DEPTH_DUEL == 9 ? 2 : 1); ++i)
+            std::cout << ' ' << stats.turnExtraNodes[i] << ' ' << stats.turnExtraTried[i]
+                      << ' ' << stats.turnExtraLeaders[i];
+        if (BURGUNDY_DEPTH_DUEL == 10)
+            for (int count : stats.wideTurnNodes) std::cout << ' ' << count;
+#endif
         std::cout << std::endl;
     }
     State replay = newGame(2, seed, maps, castles, mask);

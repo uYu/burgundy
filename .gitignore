@@ -3,3 +3,9 @@ build/
 .DS_Store
 __pycache__/
 *.py[cod]
+
+# Keep local duel logs, replay inputs and match reports out of source control.
+/docs/duel-*-5s-*.csv
+/docs/duel-*-games-*.csv
+/docs/duel-*-turn-coverage-*.csv
+/docs/duel-*-5s-*.md

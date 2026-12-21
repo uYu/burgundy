@@ -1011,6 +1011,16 @@ void searchInformationBoundary(int players) {
         deep.deepActions = true;
         RootTrialStats left, right;
         const auto originalDice = a.players[a.active].dice;
+        auto pure = budget;
+        pure.pureMcts = true;
+        const int action = choose_action(a, 2, pure, DuelSearch::CatBoost, &left);
+        check(action == choose_action(b, 2, pure, DuelSearch::CatBoost, &right) &&
+              action == choose_action(a, 2, pure, DuelSearch::CatBoost) &&
+              left.simulations == pure.maxSimulations && left.reusedReveals == 0 &&
+              left.rootVisited == static_cast<int>(legalActions(a).size()) &&
+              left.nextRoundTurnDepthCounts == right.nextRoundTurnDepthCounts &&
+              left.treeActions == right.treeActions && a.players[a.active].dice == originalDice,
+              "Pure MCTS used hidden information or changed the current dice");
         check(choose_action(a, 2, deep, DuelSearch::V0_4, &left) ==
               choose_action(b, 2, deep, DuelSearch::V0_4, &right) &&
               left.branchingDecisions == right.branchingDecisions &&
@@ -1056,10 +1066,34 @@ void searchInformationBoundary(int players) {
         check(layered == choose_action(b, 2, tuned, DuelSearch::CatBoost, &right) &&
               layered == choose_action(a, 2, tuned, DuelSearch::CatBoost) &&
               left.reusedReveals == right.reusedReveals && left.reusedReveals > left.firstReplays &&
+              left.reusedProjections > 0 && left.reusedProjections == left.thirdRoundPaths &&
+              left.reusedProjections == right.reusedProjections &&
               left.fourthRoundCompared == right.fourthRoundCompared &&
               left.nextRoundTurnDepthCounts == right.nextRoundTurnDepthCounts &&
               a.players[a.active].dice == originalDice,
               "Layered search leaked a future draw or changed the current dice");
+        auto wider = tuned;
+        wider.turnBeam = 8;
+        wider.turnPace = TurnPace::Every64;
+        const int wide = choose_action(a, 2, wider, DuelSearch::CatBoost, &left);
+        check(wide == choose_action(b, 2, wider, DuelSearch::CatBoost, &right) &&
+              wide == choose_action(a, 2, wider, DuelSearch::CatBoost) &&
+              left.turnExtraTried == right.turnExtraTried && left.turnExtraLeaders == right.turnExtraLeaders &&
+              left.nextRoundTurnDepthCounts == right.nextRoundTurnDepthCounts &&
+              a.players[a.active].dice == originalDice,
+              "Wider planning used hidden supply or changed when collecting search statistics");
+        tuned.futureTurns = FutureTurns::Adaptive;
+        tuned.maxSimulations = 8192;
+        const int adaptive = choose_action(a, 2, tuned, DuelSearch::CatBoost, &left);
+        check(adaptive == choose_action(b, 2, tuned, DuelSearch::CatBoost, &right) &&
+              adaptive == choose_action(a, 2, tuned, DuelSearch::CatBoost) &&
+              left.turnBeamNodes[1] > 0 && left.turnBeamTried[1] > 0 &&
+              left.turnBeamNodes == right.turnBeamNodes && left.turnBeamAdded == right.turnBeamAdded &&
+              left.turnBeamTried == right.turnBeamTried && left.turnBeamLeaders == right.turnBeamLeaders &&
+              left.nextRoundTurnDepthCounts == right.nextRoundTurnDepthCounts &&
+              left.reusedReveals == right.reusedReveals && left.turnPlan.empty() &&
+              a.players[a.active].dice == originalDice,
+              "Adaptive turns lost a path, read hidden information or changed the current roll");
     }
     check(a.rng == rngBefore, "Analysis changed the live dice stream");
 }

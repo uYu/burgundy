@@ -5,7 +5,14 @@ import { extname, resolve, sep } from 'node:path'
 import { build, root } from './build.mjs'
 
 const binary = process.env.BURGUNDY_ENGINE || build()
-const deepDuel = process.argv.includes('--deep-5s')
+const duelProfiles = [
+  ['--wide-5s', '束宽 8 逐条开放', ['--duel-layered', '--duel-last-roll', '--duel-turn-beam', '8', '--duel-turn-pace', '64']],
+  ['--pure-5s', '纯 MCTS', ['--duel-pure']],
+  ['--adaptive-5s', '动态整回合搜索', ['--duel-adaptive', '--duel-last-roll']],
+  ['--deep-5s', '分层深搜', ['--duel-layered', '--duel-last-roll']],
+].filter(([flag]) => process.argv.includes(flag))
+if (duelProfiles.length > 1) throw Error('只能指定一种双人 5 秒搜索配置。')
+const [duelProfile] = duelProfiles
 await access(binary, constants.X_OK)
 const web = resolve(root, 'web')
 const types = {
@@ -68,7 +75,7 @@ function queryEngine(body) {
   return new Promise((resolve, reject) => {
     const args = []
     if (mode && level === 2) {
-      if (deepDuel && count === 2) args.push('--budget-ms', '5000', '--duel-layered')
+      if (duelProfile && count === 2) args.push('--budget-ms', '5000', ...duelProfile[2])
       else args.push('--budget-ms', '2000')
     }
     if (classicSteps) args.push('--classic-steps', String(classicSteps))
@@ -140,6 +147,7 @@ server.on('error', (e) => {
   console.error(e.message)
   process.exitCode = 1
 })
-server.listen(port, host, () =>
-  console.log(`勃艮第城堡  http://${host}:${port}${deepDuel ? '  双人高级与行动建议 · 每步 5 秒分层深搜' : ''}`),
-)
+server.listen(port, host, () => {
+  const search = duelProfile ? '  双人高级与行动建议 · 每步 5 秒' + duelProfile[1] : ''
+  console.log(`勃艮第城堡  http://${host}:${port}${search}`)
+})

@@ -229,6 +229,7 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
           << ",\"firstReplays\":" << stats->firstReplays << ",\"nextRoundCompared\":" << stats->nextRoundCompared
           << ",\"opponentPaths\":" << stats->opponentPaths << ",\"nextRoundPaths\":" << stats->nextRoundPaths
           << ",\"reusedReveals\":" << stats->reusedReveals << ",\"nextRoundForced\":" << stats->nextRoundForced
+          << ",\"reusedProjections\":" << stats->reusedProjections
           << ",\"nextRoundNewMoves\":" << stats->nextRoundNewMoves << ",\"thirdRoundPaths\":" << stats->thirdRoundPaths
           << ",\"thirdRoundCompared\":" << stats->thirdRoundCompared << ",\"fourthRoundPaths\":" << stats->fourthRoundPaths
           << ",\"fourthRoundCompared\":" << stats->fourthRoundCompared << ",\"fifthRoundPaths\":" << stats->fifthRoundPaths
@@ -238,7 +239,28 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
           << ",\"shortChoice\":" << stats->shortChoice << ",\"challenger\":" << stats->challenger
           << ",\"pairedWorlds\":" << stats->pairedWorlds << ",\"winsGained\":" << stats->winsGained
           << ",\"winsLost\":" << stats->winsLost
-          << ",\"nextRoundDepthCounts\":";
+          << ",\"lastRollCases\":" << stats->lastRollCases << ",\"lastRollWeight\":" << stats->lastRollWeight
+          << ",\"lastRollChoices\":";
+        numbers(o, stats->lastRollChoices);
+        o << ",\"lastRollWins\":";
+        numbers(o, stats->lastRollWins);
+        o << ",\"turnBeamNodes\":";
+        numbers(o, stats->turnBeamNodes);
+        o << ",\"turnBeamAdded\":";
+        numbers(o, stats->turnBeamAdded);
+        o << ",\"turnBeamTried\":";
+        numbers(o, stats->turnBeamTried);
+        o << ",\"turnBeamLeaders\":";
+        numbers(o, stats->turnBeamLeaders);
+        o << ",\"turnExtraNodes\":";
+        numbers(o, stats->turnExtraNodes);
+        o << ",\"turnExtraTried\":";
+        numbers(o, stats->turnExtraTried);
+        o << ",\"turnExtraLeaders\":";
+        numbers(o, stats->turnExtraLeaders);
+        o << ",\"wideTurnNodes\":";
+        numbers(o, stats->wideTurnNodes);
+        o << ",\"nextRoundDepthCounts\":";
         numbers(o, stats->nextRoundDepthCounts);
         o << ",\"turnDepthCounts\":";
         numbers(o, stats->turnDepthCounts);
@@ -256,7 +278,7 @@ int main(int argc, char** argv) {
     try {
         MctsBudget budget;
         DuelSearch version = defaultDuelSearch;
-        bool timeSpecified = false, reportStats = false, versionSpecified = false;
+        bool timeSpecified = false, reportStats = false, versionSpecified = false, beamSpecified = false;
         int classicSteps = 0;
         unsigned tuningFlags = 0;
         for (int i = 1; i < argc; ++i) {
@@ -265,9 +287,24 @@ int main(int argc, char** argv) {
                 reportStats = true;
                 continue;
             }
+            if (option == "--duel-pure") {
+                if (budget.pureMcts) throw std::runtime_error("不能重复指定纯 MCTS。");
+                budget.pureMcts = true;
+                continue;
+            }
             if (option == "--duel-endgame") {
                 if (budget.checkLastTurn) throw std::runtime_error("不能重复指定末轮推演。");
                 budget.checkLastTurn = true;
+                continue;
+            }
+            if (option == "--duel-last-roll") {
+                if (budget.lastRoll) throw std::runtime_error("不能重复指定末轮骰局复核。");
+                budget.lastRoll = true;
+                continue;
+            }
+            if (option == "--duel-first-turn-only" || option == "--duel-next-round-only") {
+                if (budget.turnScope != TurnScope::All) throw std::runtime_error("不能重复指定整回合加宽范围。");
+                budget.turnScope = option == "--duel-first-turn-only" ? TurnScope::FirstTurn : TurnScope::NextRound;
                 continue;
             }
             if (option == "--duel-turns") {
@@ -275,9 +312,10 @@ int main(int argc, char** argv) {
                 budget.fullTurns = true;
                 continue;
             }
-            if (option == "--duel-future-turns" || option == "--duel-layered") {
+            if (option == "--duel-future-turns" || option == "--duel-layered" || option == "--duel-adaptive") {
                 if (budget.futureTurns != FutureTurns::Off) throw std::runtime_error("不能重复指定跨轮整回合搜索。");
-                budget.futureTurns = option == "--duel-layered" ? FutureTurns::Layered : FutureTurns::Standard;
+                budget.futureTurns = option == "--duel-adaptive" ? FutureTurns::Adaptive :
+                                     option == "--duel-layered" ? FutureTurns::Layered : FutureTurns::Standard;
                 continue;
             }
             if (option == "--duel-deep") {
@@ -292,6 +330,22 @@ int main(int argc, char** argv) {
             }
             if (++i == argc) throw std::runtime_error("缺少搜索参数值。");
             const std::string_view limit(argv[i]);
+            if (option == "--duel-turn-pace") {
+                if (budget.turnPace != TurnPace::Default) throw std::runtime_error("不能重复指定候选开放节奏。");
+                if (limit == "fast") budget.turnPace = TurnPace::Fast;
+                else if (limit == "all") budget.turnPace = TurnPace::All;
+                else if (limit == "32") budget.turnPace = TurnPace::Every32;
+                else if (limit == "64") budget.turnPace = TurnPace::Every64;
+                else throw std::runtime_error("候选开放节奏可选 all、fast、32 或 64。");
+                continue;
+            }
+            if (option == "--duel-turn-beam") {
+                if (beamSpecified || (limit != "4" && limit != "8" && limit != "16"))
+                    throw std::runtime_error("整回合束宽可选 4、8 或 16，不能重复指定。");
+                beamSpecified = true;
+                budget.turnBeam = limit == "4" ? 4 : limit == "8" ? 8 : 16;
+                continue;
+            }
             if (option == "--classic-steps") {
                 auto parsed = std::from_chars(limit.data(), limit.data() + limit.size(), classicSteps);
                 if (parsed.ec != std::errc{} || parsed.ptr != limit.data() + limit.size() || classicSteps < 0)
@@ -364,6 +418,12 @@ int main(int argc, char** argv) {
         uint32_t seed;
         if (!(std::cin>>count>>seed>>mode>>level>>size) || count<2 || count>4 || mode<0 || mode>2 || level<0 || level>(count==2?4:2) || size<0 || size>2000)
             throw std::runtime_error("无效的对局参数。");
+        if (budget.turnScope != TurnScope::All && budget.turnBeam == 4)
+            throw std::runtime_error("限定整回合加宽范围需要束宽 8 或 16。");
+        if ((beamSpecified || budget.turnPace != TurnPace::Default) && budget.futureTurns != FutureTurns::Layered)
+            throw std::runtime_error("整回合束宽和逐条开放需要 --duel-layered。");
+        if (budget.pureMcts && tuningFlags)
+            throw std::runtime_error("纯 MCTS 使用固定 UCT 参数。");
         if (budget.fullTurns + budget.deepActions + budget.deeperActions > 1)
             throw std::runtime_error("只能指定一种搜索实验。");
         if (budget.fullTurns || budget.deepActions || budget.deeperActions) {
@@ -374,9 +434,12 @@ int main(int argc, char** argv) {
         }
         if (budget.checkLastTurn && (version != DuelSearch::CatBoost || count != 2 || level != 2))
             throw std::runtime_error("末轮推演实验只支持双人高级档 CatBoost。");
+        if (budget.lastRoll && (version != DuelSearch::CatBoost || count != 2 || level != 2 ||
+                                budget.finale != DuelFinale::Default))
+            throw std::runtime_error("末轮骰局复核只支持双人高级档 CatBoost，不能与第五阶段实验混用。");
         if (budget.futureTurns != FutureTurns::Off && (version != DuelSearch::CatBoost || count != 2 || level != 2))
             throw std::runtime_error("跨轮整回合搜索只支持双人高级档 CatBoost。");
-        if (budget.futureTurns == FutureTurns::Layered && tuningFlags)
+        if (layeredTurns(budget.futureTurns) && tuningFlags)
             throw std::runtime_error("分层搜索已预设树内参数。");
         if (budget.finale != DuelFinale::Default && (version != DuelSearch::CatBoost || count != 2 || level != 2 ||
             budget.checkLastTurn || budget.horizon != DuelHorizon::Default))

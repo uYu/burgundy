@@ -304,19 +304,29 @@ v0.4 至 v0.7 对测默认采用 `--maps random`，其余对测默认采用 `--m
 
 [原版 CatBoost 每步 5 秒对 2 秒的 72 盘换座赛](docs/duel-catboost-5s-vs-2s-2026-12-21.md)只改变搜索时间。5 秒方 44 胜 28 负，场均领先 3.06 分。以下分层深搜实验另外改变了搜索策略。
 
-双人高级 CatBoost 可试用[每步 5 秒的分层深搜](docs/duel-depth-2026-12-20.md)。运行 `npm run dev -- --deep-5s` 后，双人高级 AI 和双人「行动建议」都使用该配置。其他难度、三四人局与默认启动方式保持原样。每个需选择的动作独立计时，一个回合可能包含多步。
+双人高级 CatBoost 可试用[分层深搜](docs/duel-depth-2026-12-20.md)和末轮骰局复核。运行 `npm run dev -- --deep-5s` 后，双人高级 AI 和双人「行动建议」都使用该配置。其他难度、三四人局与默认启动方式保持原样。每个需选择的动作独立计时，一个回合可能包含多步。
+
+运行 `npm run dev -- --adaptive-5s` 可试用动态整回合搜索，同样保留末轮骰局复核。当前小轮仍逐动作搜索。下次掷骰后，每个整回合节点初始束宽为 4，访问到第 32、128、512 次时分别扩到 8、16、32。扩宽时保留已有路线的统计和骰局样本。原生开关 `--duel-adaptive` 已包含分层参数，网页配置对应对测预设 `catboost-adaptive-review`。
+
+运行 `npm run dev -- --pure-5s` 可试用双人纯 MCTS。原生开关是 `--duel-pure`，对测预设为 `catboost-pure`。树内逐动作搜索，优先试遍未访问的合法动作，全树使用固定探索系数 5 的 UCT。每次模拟独立采样骰子和剩余供应，离开树后按单步启发式走到第四轮末，用同一套 CatBoost 估值。提前终局按实际排名和分差回传。纯版关闭整回合束搜索、骰局复用、第二轮估值和末轮求解。
+
+运行 `npm run dev -- --wide-5s` 可试用束宽 8 的分层版。下一轮起，每个整回合节点用宽度 8 的束搜索生成候选，UCT 先看前两条，每累计 64 次访问多开放一条。对测预设为 `catboost-wide8-step64`，保留 `--deep-5s` 的末轮复核。
+
+局部加宽实验只改变下一轮的整回合候选。单层版对下一轮先手立即开放 8 或 16 条，双层版对下一轮双方立即开放 8 条。其余整回合沿用束宽 4，起初开放 2 条。对测预设分别为 `catboost-first8`、`catboost-first16`、`catboost-double8`。
 
 分层深搜保留当前小轮的逐动作决策。下次掷骰后，宽度 4 的束搜索为每位玩家生成整回合候选，从第三轮起放慢随机结果池的扩张。默认在第二、第四轮结束时估值，遇到终局直接结算。下列命令可检查单步统计。
 
 ```sh
 npm run build
-echo '2 135 1 2 0 0' | build/burgundy --duel-search catboost --duel-layered \
+echo '2 135 1 2 0 0' | build/burgundy --duel-search catboost --duel-layered --duel-last-roll \
   --budget-ms 5000 --search-stats | node -p "JSON.parse(require('node:fs').readFileSync(0, 'utf8')).searchStats"
 ```
 
 当前小轮计为第一轮。`thirdRoundPaths` 和 `fourthRoundPaths` 统计在树内进入第三、四轮选招的路径数。`thirdRoundCompared` 和 `fourthRoundCompared` 还要求在树内走完该轮，双方都在已尝试至少两个分支的节点重选已访问的走法。各计数除以 `simulations` 得到比例。
 
 对测预设 `catboost-turns` 只启用 `--duel-future-turns`，`catboost-focused` 仅调整内部搜索参数，`catboost-combined` 同时启用两项。`catboost-layered` 使用独立开关 `--duel-layered`，已包含跨轮整回合和内部分层参数，可与 `--duel-horizon six` 合用。
+
+`catboost-layered-review` 在分层版上加 `--duel-last-roll`，对应网页 5 秒配置。第 24 轮后手用掉第一颗骰子后，每次决策最多比较四条路线，包括后续购买和奖励。两版都复用第二轮结束时同一路径、同一公开结果的估值。要单独测复核效果，可运行 `node scripts/duel-series.mjs --match catboost-layered-review-vs-catboost-layered --budget-ms 5000 --games 2 --jobs 2 --first-seed 84000001 --dir build/review-5s`。
 
 [双方每步 2 秒、高手选址的 76 局换座赛](docs/duel-planning-2s-2026-12-15.md)中，长线规划对逐动作加深基线 62 胜 14 负，场均高 15.55 分。双方未使用树模型。
 

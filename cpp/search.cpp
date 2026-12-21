@@ -762,8 +762,12 @@ struct TurnPlanner {
 // Completed lines compete on their final value, regardless of chain length.
 int TurnPlanner::plan(const State& s, const std::vector<Action>& legal, int width, TurnPolicy policy,
                       PublicState* beforeEnd, std::vector<TurnPlan>* plans) {
-    lines.resize(width);
-    next.resize(width);
+    // A wide replan may be followed by many narrow rollouts. Keep both
+    // layers' buffers and only use the live prefix for the current width.
+    if (static_cast<int>(lines.size()) < width) {
+        lines.resize(width);
+        next.resize(width);
+    }
     // Snapshot before writing the winning line back to the caller, which may pass &s.
     lines[0].state = s;
     lines[0].first = -1;
@@ -868,6 +872,7 @@ struct Outcome {
     std::size_t child = 0; // tree index zero is reserved for the root
     int firstMove = -1;
     double firstTotal = 0;
+    double shortLead = 0; // public projection after the second round, before any further play
     std::vector<int> firstTurn;
 };
 
@@ -875,6 +880,9 @@ struct Edge {
     Action action;
     int legalIndex;
     int visits = 0;
+    int pool = -1; // index survives a reallocation when widening a turn node
+    int turnTier = 0;
+    bool turnSelected = false; // Exclude credit assigned by an earlier rollout
     double total = 0; // margin for the player making this decision
     std::map<Reveal, Outcome> outcomes;
     std::vector<int> turn;
@@ -939,29 +947,41 @@ void expand(InformationSet& node, const State& s, const std::vector<Action>& leg
         node.edges.emplace_back(legal[c.index], c.index);
 }
 
-// One edge per complete line. Do not conflate two plans with the same
-// first move. The earlier rollout may fall outside the wider beam.
+constexpr int turnBeamTier(int visit) {
+    return visit >= 512 ? 3 : visit >= 128 ? 2 : visit >= 32 ? 1 : 0;
+}
+static_assert(turnBeamTier(31) == 0 && turnBeamTier(32) == 1 &&
+              turnBeamTier(127) == 1 && turnBeamTier(128) == 2 &&
+              turnBeamTier(511) == 2 && turnBeamTier(512) == 3);
+
+// A wider beam may reorder or omit earlier plans. Append new complete lines
+// without changing existing visits, outcomes or the first rollout's credit.
 void expandTurns(InformationSet& node, const State& s, const std::vector<Action>& legal,
-                 TurnPlanner& planner, const std::vector<int>& prior = {}, int width = 6) {
+                 TurnPlanner& planner, const std::vector<int>& prior = {}, FutureTurns mode = FutureTurns::Off,
+                 int fixedWidth = 4) {
+    const bool adaptive = mode == FutureTurns::Adaptive;
+    const int tier = adaptive ? turnBeamTier(node.visits + 1) : 0;
+    const int width = mode == FutureTurns::Off ? 6 : adaptive ? 4 << tier : fixedWidth;
     std::vector<TurnPlan> plans;
     planner.plan(s, legal, width, TurnPolicy::Basic, nullptr, &plans);
     if (!prior.empty() && std::none_of(plans.begin(), plans.end(),
-            [&](const TurnPlan& plan) { return plan.moves == prior; }))
+            [&](const TurnPlan& plan) { return plan.moves == prior; })) {
+        if (adaptive && static_cast<int>(plans.size()) == width) plans.pop_back();
         plans.push_back({prior, 0});
-    node.edges.reserve(plans.size());
+    }
+    node.edges.reserve(adaptive ? width : plans.size());
     for (auto& plan : plans) {
+        if (tier && std::any_of(node.edges.begin(), node.edges.end(),
+                               [&](const Edge& e) { return e.turn == plan.moves; })) continue;
         const int first = plan.moves.front();
         node.edges.emplace_back(legal[first], first);
         node.edges.back().turn = std::move(plan.moves);
+        node.edges.back().turnTier = tier;
+        if (adaptive && static_cast<int>(node.edges.size()) == width) break;
     }
 }
 
-Edge& selectEdge(InformationSet& node, double widening = 1.5, double uct = 5.0) {
-    // Introduce further moves as evidence accumulates, including moves that
-    // started below the heuristic shortlist.
-    const int limit = 2 + static_cast<int>(widening * std::sqrt(node.visits));
-    const int width = std::min(limit, static_cast<int>(node.edges.size()));
-    const double exploration = uct * std::sqrt(std::log1p(node.visits));
+Edge& selectUct(InformationSet& node, int width, double exploration) {
     Edge* best = &node.edges.front();
     double bestScore = -std::numeric_limits<double>::infinity();
     for (int i = 0; i < width; ++i) {
@@ -974,6 +994,19 @@ Edge& selectEdge(InformationSet& node, double widening = 1.5, double uct = 5.0) 
         }
     }
     return *best;
+}
+
+Edge& selectEdge(InformationSet& node, double widening = 1.5, double uct = 5.0, bool fullBeam = false) {
+    // Introduce further moves as evidence accumulates, including moves that
+    // started below the heuristic shortlist.
+    int width = static_cast<int>(node.edges.size());
+    if (!fullBeam) width = std::min(width, 2 + static_cast<int>(widening * std::sqrt(node.visits)));
+    return selectUct(node, width, uct * std::sqrt(std::log1p(node.visits)));
+}
+
+Edge& pureUct(InformationSet& node) {
+    // Values are in victory points. Use the original root constant everywhere.
+    return selectUct(node, static_cast<int>(node.edges.size()), 5.0 * std::sqrt(std::log(std::max(1, node.visits))));
 }
 
 std::array<double, 4> leafMargins(const State& state, bool learnedValue) {
@@ -1469,7 +1502,7 @@ int skipWastedBuy(const State& root, const std::vector<Action>& legal, const Edg
 
 // Freeze both players' most visited replies up to (but excluding) the next
 // dice roll. Do not compare a partially explored line with a complete one.
-bool finishKnownRound(State& s, const Edge* edge, const std::deque<InformationSet>& tree) {
+bool finishKnownRound(PublicState& s, const Edge* edge, const std::deque<InformationSet>& tree) {
     while (!applyBeforeReveal(s, edge->action)) {
         const auto* child = knownChild(*edge, tree);
         if (!child) return false;
@@ -1536,6 +1569,104 @@ const Edge& reviewWins(const State& root, const std::deque<InformationSet>& tree
            ? other : winner;
 }
 
+// At the last decision before round 25 the only chance event left is
+// four coloured dice and one white die. Exchanging a player's two fresh
+// dice preserves every legal line, but doubles have half the weight.
+struct LastRoll {
+    std::array<int, 2> left, right;
+    int white, weight;
+};
+
+std::vector<LastRoll> lastRolls(std::uint32_t seed) {
+    std::vector<LastRoll> rolls;
+    rolls.reserve(21 * 21 * 6);
+    for (int a = 1; a <= 6; ++a) for (int b = a; b <= 6; ++b)
+        for (int c = 1; c <= 6; ++c) for (int d = c; d <= 6; ++d)
+            for (int w = 1; w <= 6; ++w)
+                rolls.push_back({{a, b}, {c, d}, w, (1 + (a != b)) * (1 + (c != d))});
+    // A timeout must not systematically favour low rolls.
+    std::shuffle(rolls.begin(), rolls.end(), std::mt19937(seed));
+    return rolls;
+}
+
+// Freeze each candidate's most visited continuation up to the next roll.
+// Only the current player moves before that roll. Solve the subsequent
+// *two* turns with both sets of dice public and normal tie breaks.
+const Edge* reviewLastRoll(const State& root, const std::deque<InformationSet>& tree,
+                           const Edge& winner, std::uint32_t seed, int remaining,
+                           FinalRound::Clock::time_point deadline, RootTrialStats* stats) {
+    constexpr int maxLines = 4;
+    std::vector<const Edge*> ranked;
+    for (const auto& e : tree.front().edges) if (e.visits) ranked.push_back(&e);
+    std::stable_sort(ranked.begin(), ranked.end(), [](auto a, auto b) { return lessVisited(*b, *a); });
+    std::array<PublicState, maxLines> lines;
+    std::array<const Edge*, maxLines> choices{};
+    int count = 0;
+    for (const Edge* e : ranked) {
+        lines[count] = root;
+        if (!finishKnownRound(lines[count], e, tree)) {
+            if (e == &winner) return nullptr;
+            continue;
+        }
+        choices[count++] = e;
+        if (count == maxLines) break;
+    }
+    if (count < 2) return nullptr;
+    const auto rolls = lastRolls(seed);
+    int completed = 0, weight = 0;
+    std::array<int, maxLines> wins{}, noise{};
+    for (const auto& roll : rolls) {
+        if (remaining < count) break;
+        std::array<bool, maxLines> won{};
+        int i = 0;
+        for (; i < count; ++i) {
+            auto& s = lines[i];
+            s.players[0].dice = roll.left;
+            s.players[1].dice = roll.right;
+            s.whiteDie = roll.white;
+            auto& good = s.depotGoods[roll.white - 1][s.phaseGoods[4]];
+            ++good;
+            FinalRound solver{deadline, root.active};
+            const auto result = solver.solve(s, -1, 1);
+            --good;
+            if (!result) break;
+            won[i] = *result > 0;
+        }
+        if (i != count) break; // discard the whole interrupted comparison
+        ++completed;
+        remaining -= count;
+        weight += roll.weight;
+        for (int j = 0; j < count; ++j) {
+            wins[j] += roll.weight * won[j];
+            if (won[j] != won[0]) noise[j] += roll.weight * roll.weight;
+        }
+    }
+    if (stats) {
+        stats->lastRollCases = completed;
+        stats->lastRollWeight = weight;
+        for (int i = 0; i < count; ++i) {
+            stats->lastRollChoices.push_back(choices[i]->legalIndex);
+            stats->lastRollWins.push_back(wins[i]);
+        }
+        const int trials = completed * count;
+        stats->simulations += trials;
+        stats->simulatedPhaseEnds += trials;
+        stats->nextRoundDepthCounts[0] += trials;
+        stats->turnDepthCounts[0] += trials;
+        stats->nextRoundTurnDepthCounts[0] += trials;
+    }
+    // With complete coverage even a one-outcome gain is real. Otherwise
+    // require a clear paired advantage, counting a repeated permutation as
+    // weight, never as multiple independent observations.
+    int best = 0;
+    for (int i = 1; i < count; ++i) {
+        const int net = wins[i] - wins[0];
+        if (wins[i] > wins[best] && (completed == static_cast<int>(rolls.size()) ||
+            (completed >= 64 && net >= 0.01 * weight && net > 3 * std::sqrt(noise[i])))) best = i;
+    }
+    return choices[best];
+}
+
 struct RootPuct {
     const std::vector<double>& priors;
     double exploration;
@@ -1563,14 +1694,21 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                          std::vector<int>* visits = nullptr, const std::vector<int>& priority = {},
                          int trialsPerMove = 0, RootTrialStats* stats = nullptr, RootPuct* puct = nullptr) {
     const bool duel = version != DuelSearch::V1;
+    const bool pure = version == DuelSearch::CatBoost && budget.pureMcts;
     const bool fullTurns = version == DuelSearch::V0_4 && budget.fullTurns;
     // Keep the current roll's complete action set. Below a new observation,
     // search both players' full turns without committing across a reveal.
     const bool futureTurns = version == DuelSearch::CatBoost && budget.futureTurns != FutureTurns::Off;
-    const bool layered = futureTurns && budget.futureTurns == FutureTurns::Layered;
+    const bool layered = futureTurns && layeredTurns(budget.futureTurns);
+    const bool adaptive = futureTurns && budget.futureTurns == FutureTurns::Adaptive;
     if (layered) budget.tuning = {60, 80, 4, 6};
     const auto turnNode = [&](int rounds) { return fullTurns || (futureTurns && rounds > 0); };
-    const bool focused = version == DuelSearch::V0_8 || usesPlanningValue(version) ||
+    // Initiative may change on a new roll. Use position in the round, not player identity.
+    const auto useTurnOverrides = [&](int rounds, int turnIndex) {
+        return budget.turnScope == TurnScope::All ||
+               (rounds == 1 && (turnIndex == 0 || budget.turnScope == TurnScope::NextRound));
+    };
+    const bool focused = version == DuelSearch::V0_8 || (!pure && usesPlanningValue(version)) ||
                          (version == DuelSearch::V0_4 && budget.deeperActions);
     if (focused && !budget.tuning.valid()) throw std::invalid_argument("invalid duel tuning");
     const double widthScale = focused ? budget.tuning.widthPercent / 100.0 : 1.0;
@@ -1585,7 +1723,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
     // played before income or final scoring can enter the estimate.
     const int totalRounds = horizon == DuelHorizon::Six ? 6 :
                             horizon == DuelHorizon::PhaseEnd ? std::max(4, 6 - root.round) : 4;
-    const int treeLimit = horizon == DuelHorizon::Default && !deepActions ? 2 : totalRounds;
+    const int treeLimit = horizon == DuelHorizon::Default && !deepActions && !pure ? 2 : totalRounds;
     const bool reachesSettlement = (5 - root.phase) * 5 + 6 - root.round <= totalRounds;
     const bool checkLast = budget.checkLastTurn && version == DuelSearch::CatBoost && reachesSettlement;
     // From round 22 onward the short search already reaches settlement.
@@ -1597,9 +1735,20 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
     std::deque<InformationSet> tree(1); // stable addresses for the visited edges
     TurnPlanner planner;
     std::vector<Action> moves;
-    const bool mergeTiles = version == DuelSearch::CatBoost && root.players.size() == 2;
+    const bool mergeTiles = !pure && version == DuelSearch::CatBoost && root.players.size() == 2;
+    // Use a separate stream for the order of untried actions. No heuristic
+    // shortlist, equivalent-action merging or beam search in pure UCT.
+    std::optional<std::mt19937> untried;
+    if (pure) untried.emplace(seed ^ 0x9e3779b9u);
+    auto expandActions = [&](InformationSet& node, const State& state, const std::vector<Action>& actions) {
+        if (!pure) return expand(node, state, actions, planner.scratch, mergeTiles);
+        node.edges.reserve(actions.size());
+        for (int i = 0; i < static_cast<int>(actions.size()); ++i)
+            node.edges.emplace_back(actions[i], i);
+        std::shuffle(node.edges.begin(), node.edges.end(), *untried);
+    };
     if (fullTurns) expandTurns(tree.front(), root, legal, planner);
-    else expand(tree.front(), root, legal, planner.scratch, mergeTiles);
+    else expandActions(tree.front(), root, legal);
     auto& rootEdges = tree.front().edges;
     if (puct) {
         rootEdges.erase(std::remove_if(rootEdges.begin(), rootEdges.end(), [&](const Edge& e) {
@@ -1607,7 +1756,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
         }), rootEdges.end());
         if (rootEdges.empty()) throw std::invalid_argument("missing represented PUCT move");
     }
-    if (duel && !fullTurns) {
+    if (duel && !fullTurns && !pure) {
         int first = planner.plan(root, legal, 6, rootPolicy);
         if (mergeTiles) first = representativeMove(root, legal, first);
         const auto it = std::find_if(rootEdges.begin(), rootEdges.end(),
@@ -1637,9 +1786,9 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
     std::mt19937 random(seed);
     std::vector<std::uint32_t> worldSeeds;
     const bool widen = version == DuelSearch::V0_7 || focused;
-    // Edges stay at fixed addresses after expansion. Only allocate a pool
-    // for actions that actually reach a public reveal inside the tree.
-    std::map<const Edge*, RevealPool> pools;
+    // Widening can move the edges of an individual node. Give each chance
+    // edge a stable pool index on demand instead of keying by its address.
+    std::vector<RevealPool> pools;
     State s;
     std::vector<std::pair<double*, int>> path;
     std::vector<TurnPlan> rolloutPlans;
@@ -1660,13 +1809,39 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
         for (int step = 0; step < 32 * treeLimit; ++step) {
             const int actor = s.active, phase = s.phase, round = s.round;
             const bool wholeTurn = turnNode(completed);
+            const bool customTurn = wholeTurn && useTurnOverrides(completed, s.turnIndex);
             Action action;
             if (node) {
-                if (step != 0) {
-                    // A new roll splits visits across many public outcomes.
-                    // Give the actions under each outcome more repeat visits.
+                if (step != 0 && pure) edge = &pureUct(*node);
+                else if (step != 0) {
                     const double widening = focused && completed > 0 ? 0.25 : deepActions ? 0.5 : 1.5;
-                    edge = &selectEdge(*node, widening * widthScale, innerUct);
+                    const int tier = adaptive && wholeTurn ? turnBeamTier(node->visits + 1) : 0;
+                    if (tier && tier != turnBeamTier(node->visits)) {
+                        // Widen once, before taking any pointers into this node
+                        // for the current path. Only ancestor edges are live.
+                        legalActions(s, moves);
+                        expandTurns(*node, s, moves, planner, {}, budget.futureTurns);
+                    }
+                    // Cold nodes retain layered search's pace. After widening,
+                    // try all new lines, then scale UCT by sqrt(4 / beam width)
+                    // so extra exploration does not crowd out deeper replies.
+                    const double uct = tier ? innerUct / std::sqrt(1 << tier) : innerUct;
+                    // Change only the admission schedule of fixed-beam turns.
+                    // Preserve UCT, current-round actions and chance sampling.
+                    const auto pace = customTurn ? budget.turnPace : TurnPace::Default;
+                    if (pace == TurnPace::All) {
+                        // The full ranked beam is eligible on the first tree visit.
+                        // A rollout stored beyond the beam retains its credit only.
+                        const int limit = std::min(budget.turnBeam, static_cast<int>(node->edges.size()));
+                        edge = &selectUct(*node, limit, uct * std::sqrt(std::log1p(node->visits)));
+                    } else if (pace == TurnPace::Every32 || pace == TurnPace::Every64) {
+                        const int interval = pace == TurnPace::Every32 ? 32 : 64;
+                        const int limit = std::min(static_cast<int>(node->edges.size()), 2 + node->visits / interval);
+                        edge = &selectUct(*node, limit, uct * std::sqrt(std::log1p(node->visits)));
+                    } else {
+                        const double rate = pace == TurnPace::Fast ? std::sqrt(1.0 / 8) : widening * widthScale;
+                        edge = &selectEdge(*node, rate, uct, tier > 0);
+                    }
                 }
                 action = edge->action;
                 if (wholeTurn) {
@@ -1696,6 +1871,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                     if (completed == 3 && node->tried >= 2 && edge->visits > 1)
                         fourthCompared |= 1u << actor;
                     if (edge->visits == 1) ++node->tried;
+                    if (customTurn && budget.turnBeam > 4) edge->turnSelected = true;
                     const int length = wholeTurn ? static_cast<int>(edge->turn.size()) : 1;
                     treeDepth += length;
                     stats->branchingDecisions += node->edges.size() > 1;
@@ -1734,9 +1910,14 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                     const std::uint32_t fresh = completed == 0 ? world : s.rng();
                     if (completed && s.round == 1) canonicalizeSupply(s);
                     std::optional<std::uint32_t> replay;
-                    if (node && edge->visits > 1)
-                        replay = pools[edge].revisit(edge->visits - 1, fresh, focused ? &budget.tuning : nullptr,
-                                                     layered && completed > 0);
+                    if (node && edge->visits > 1) {
+                        if (edge->pool < 0) {
+                            edge->pool = static_cast<int>(pools.size());
+                            pools.emplace_back();
+                        }
+                        replay = pools[edge->pool].revisit(edge->visits - 1, fresh, focused ? &budget.tuning : nullptr,
+                                                          layered && completed > 0);
+                    }
                     shuffleWorld(s, replay.value_or(fresh));
                     revealRound(s);
                     if (replay) {
@@ -1755,7 +1936,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
             // Count round boundaries in duel search so changing initiative can't
             // leave an opponent's two dice unplayed on just one branch.
             const bool roundEnded = s.phase != phase || s.round != round;
-            if (deepActions && node && roundEnded && !s.finished) {
+            if ((deepActions || pure) && node && roundEnded && !s.finished) {
                 // Fresh dice are interchangeable within a player's pair.
                 // Canonicalize the simulation itself before indexing the
                 // reveal so stored action indices always spend the right die.
@@ -1777,11 +1958,11 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
             if (stats && node && phase == root.phase && (s.finished || s.phase != phase))
                 ++stats->treePhaseEnds;
             if (s.finished) break;
-            if (boundary) {
-                if (++completed == treeLimit) break;
-                if (completed == 2 && !reachesSettlement) shortLead = projectedLead(s, inspectDuel(s), version);
-            }
+            if (boundary && ++completed == treeLimit) break;
 
+            // Expand one unseen action or public draw, then roll out from
+            // there. A later identical draw can continue down this tree.
+            if (pure && edge->visits == 1) break;
             if (!node || edge->visits == 1) {
                 // Once outside the tree, use exactly the original greedy
                 // continuation from round three, including partial turns.
@@ -1792,6 +1973,15 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
 
             auto [it, fresh] = edge->outcomes.try_emplace(revealedAfter(s, phase, round));
             Outcome& outcome = it->second;
+            if (pure && fresh && boundary) break;
+            if (!pure && boundary && completed == 2 && !reachesSettlement) {
+                // The path and this reveal fix the entire public position. The
+                // projection only counts remaining supply, never its order.
+                // Paths leaving the tree earlier are evaluated below as usual.
+                if (fresh) outcome.shortLead = projectedLead(s, inspectDuel(s), version);
+                else if (stats) ++stats->reusedProjections;
+                shortLead = outcome.shortLead;
+            }
             if (fresh && !it->first.empty()) {
                 // Save the actual rollout choice. A combo can start with an
                 // action other than the one-step heuristic's favorite.
@@ -1806,9 +1996,14 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                 legalActions(s, moves);
                 // completed now refers to the child, which may be the first turn after a roll.
                 const bool turnChild = turnNode(completed);
-                if (turnChild) expandTurns(child, s, moves, planner, outcome.firstTurn, futureTurns ? 4 : 6);
-                else expand(child, s, moves, planner.scratch, mergeTiles);
-                if (!fresh) {
+                if (turnChild) {
+                    const int beam = useTurnOverrides(completed, s.turnIndex) ? budget.turnBeam : 4;
+                    expandTurns(child, s, moves, planner, outcome.firstTurn,
+                                futureTurns ? budget.futureTurns : FutureTurns::Off, beam);
+                    if (stats && beam > 4)
+                        ++stats->wideTurnNodes[completed == 1 ? s.turnIndex : 2];
+                } else expandActions(child, s, moves);
+                if (!fresh && !pure) {
                     if (mergeTiles && !turnChild) outcome.firstMove = representativeMove(s, moves, outcome.firstMove);
                     const auto first = std::find_if(child.edges.begin(), child.edges.end(),
                         [&](const Edge& e) { return turnChild ? e.turn == outcome.firstTurn
@@ -1829,7 +2024,14 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
         std::array<double, 4> margins;
         const bool projected = version == DuelSearch::V0_4 || version == DuelSearch::V0_5 ||
                                version == DuelSearch::V0_6 || widen;
-        if (projected && !s.finished) {
+        if (pure && !s.finished) {
+            auto estates = inspectDuel(s);
+            playRounds(s, totalRounds - completed, version, planner.scratch, moves, estates);
+            if (!s.finished) {
+                const double lead = projectedLead(s, estates, version);
+                margins = {lead, -lead, 0, 0};
+            }
+        } else if (projected && !s.finished) {
             // Neither checkpoint is used when the rollout reaches settlement.
             // Score all settled paths with the same ranking and tie breaks.
             auto estates = inspectDuel(s);
@@ -1840,7 +2042,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                 margins = {lead, -lead, 0, 0};
             }
         }
-        if (!projected || s.finished) margins = leafMargins(s, learnedValue);
+        if ((!projected && !pure) || s.finished) margins = leafMargins(s, learnedValue);
         if (version == DuelSearch::V3 && !s.finished) {
             const double lead = strategicLead(s, inspect(s.players[0]), inspect(s.players[1]));
             margins[0] += lead;
@@ -1877,12 +2079,16 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
     // With one die left for the second player in round 24, most top lines
     // can be frozen up to the last roll and then solved exactly in pairs.
     const auto& used = root.players[root.active].used;
-    const bool selective = version == DuelSearch::CatBoost && !finale && root.phase == 5 &&
-                           root.round == 4 && root.turnIndex == 1 && root.effect == Effect::None &&
-                           used[0] != used[1] && budget.maxSimulations >= 640;
-    const int reserve = selective ? std::min(256, budget.maxSimulations / 10) :
+    const bool penultimate = !pure && version == DuelSearch::CatBoost && !finale && root.phase == 5 &&
+                             root.round == 4 && root.turnIndex == 1 && budget.maxSimulations >= 640;
+    // A later purchase or bonus decision can reverse the win-rate gain
+    // of the first choice. Continue reviewing until the roll actually occurs.
+    const bool lastRoll = budget.lastRoll && penultimate && (used[0] || used[1]);
+    const bool selective = !lastRoll && penultimate && root.effect == Effect::None && used[0] != used[1];
+    const int reserve = lastRoll ? budget.maxSimulations / 4 :
+                        selective ? std::min(256, budget.maxSimulations / 10) :
                         review ? budget.maxSimulations / 10 : 0;
-    const int reviewDivisor = review && root.round == 4 ? 2 : 5;
+    const int reviewDivisor = lastRoll || (review && root.round == 4) ? 2 : 5;
     const auto screenUntil = paired ? start + (deadline - start) * 2 / 3 :
                              reserve ? deadline - (deadline - start) / reviewDivisor : deadline;
     const int screenLimit = paired ? budget.maxSimulations - budget.maxSimulations / 3 :
@@ -1890,6 +2096,10 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
     auto& node = tree.front();
     auto searchUntil = [&](int limit, Clock::time_point until) {
         while (node.visits < limit && Clock::now() < until) {
+            if (pure) {
+                simulate(&pureUct(node), random());
+                continue;
+            }
             const bool trial = nominated > 0 && node.visits / nominated < trialsPerMove;
             Edge* edge;
             if (puct) edge = &puct->select(node);
@@ -1904,9 +2114,13 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
         return &*std::max_element(rootEdges.begin(), rootEdges.end(), lessVisited);
     };
     const Edge* winner = searchUntil(screenLimit, screenUntil);
-    const Edge* other = reserve ? runnerUp(rootEdges, *winner) : nullptr;
-    if (selective && (!other || other->visits < 64 || std::abs(winner->total / winner->visits) > 8 ||
-                      std::abs(winner->total / winner->visits - other->total / other->visits) > 1)) {
+    const Edge* reviewed = lastRoll && node.visits && Clock::now() < deadline
+        ? reviewLastRoll(root, tree, *winner, seed ^ 0x9e3779b9u, budget.maxSimulations - node.visits,
+                         deadline, stats) : nullptr;
+    const Edge* other = reserve && !lastRoll ? runnerUp(rootEdges, *winner) : nullptr;
+    if ((lastRoll && !reviewed) ||
+        (selective && (!other || other->visits < 64 || std::abs(winner->total / winner->visits) > 8 ||
+                       std::abs(winner->total / winner->visits - other->total / other->visits) > 1))) {
         // No close contest. Give all unused time and visits back to UCT.
         other = nullptr;
         winner = searchUntil(budget.maxSimulations, deadline);
@@ -1914,11 +2128,43 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
     if (stats) {
         stats->rootMoves = static_cast<int>(rootEdges.size());
         stats->rootVisited = node.tried;
+        if (budget.turnBeam > 4) for (const auto& position : tree) {
+            const auto& edges = position.edges;
+            if (edges.size() <= 4 || edges.front().turn.empty()) continue;
+            // The prior rollout may be appended outside the ranked beam.
+            const int limit = std::min(budget.turnBeam, static_cast<int>(edges.size()));
+            const auto end = edges.begin() + limit;
+            const auto best = std::max_element(edges.begin(), edges.end(), lessVisited);
+            for (int i = 0; i < 2; ++i) {
+                const int from = 4 << i;
+                if (from >= limit) break;
+                const int tried = std::count_if(edges.begin() + from, end,
+                                                [](const Edge& e){ return e.turnSelected; });
+                stats->turnExtraNodes[i] += tried > 0;
+                stats->turnExtraTried[i] += tried;
+                stats->turnExtraLeaders[i] += best >= edges.begin() + from && best < end && best->turnSelected;
+            }
+        }
+        if (adaptive) for (const auto& position : tree) {
+            if (position.edges.empty() || position.edges.front().turn.empty()) continue;
+            const int tier = turnBeamTier(position.visits);
+            for (int i = 0; i <= tier; ++i) ++stats->turnBeamNodes[i];
+            for (const auto& e : position.edges) {
+                ++stats->turnBeamAdded[e.turnTier];
+                stats->turnBeamTried[e.turnTier] += e.visits > 0;
+            }
+            if (tier) {
+                const auto lead = std::max_element(position.edges.begin(), position.edges.end(), lessVisited);
+                ++stats->turnBeamLeaders[lead->turnTier];
+            }
+        }
     }
     const int first = winner->legalIndex;
     if (stats && fullTurns) stats->turnPlan = winner->turn;
     if (stats) stats->shortChoice = first;
+    if (pure) return first;
     if (visits) for (const auto& e : rootEdges) (*visits)[e.legalIndex] = e.visits;
+    if (reviewed) return reviewed->legalIndex;
     if (other && other->visits && Clock::now() < deadline) {
         // Use the same independent sample prefix regardless of UCT speed.
         std::mt19937 fresh(seed ^ 0x9e3779b9u);
@@ -2030,6 +2276,18 @@ double heuristicPlayerValue(const State& state, int seat) {
 int choose_action(const State& state, int difficulty, MctsBudget budget, DuelSearch version, RootTrialStats* stats) {
     const auto start = std::chrono::steady_clock::now();
     if (stats) *stats = {};
+    if (budget.turnScope != TurnScope::All && budget.turnBeam == 4)
+        throw std::invalid_argument("限定整回合加宽范围需要束宽 8 或 16。");
+    if ((budget.turnBeam != 4 || budget.turnPace != TurnPace::Default) &&
+        (budget.futureTurns != FutureTurns::Layered || version != DuelSearch::CatBoost ||
+         state.players.size() != 2 || difficulty != 2 ||
+         (budget.turnBeam != 4 && budget.turnBeam != 8 && budget.turnBeam != 16)))
+        throw std::invalid_argument("整回合束宽和逐条开放只支持双人高级档分层搜索，束宽可选 4、8 或 16。");
+    if (budget.pureMcts && (version != DuelSearch::CatBoost || difficulty != 2 || state.players.size() != 2 ||
+                            budget.futureTurns != FutureTurns::Off || budget.lastRoll || budget.checkLastTurn ||
+                            budget.finale != DuelFinale::Default || budget.horizon != DuelHorizon::Default ||
+                            budget.fullTurns || budget.deepActions || budget.deeperActions))
+        throw std::invalid_argument("纯 MCTS 只支持双人高级档 CatBoost，不能混用其他搜索实验。");
     if (difficulty >= 3 && state.players.size() != 2)
         throw std::invalid_argument("价值模型只支持双人局。");
     const auto legal = legalActions(state);
@@ -2048,7 +2306,7 @@ int choose_action(const State& state, int difficulty, MctsBudget budget, DuelSea
     if (difficulty == 2 || difficulty == 4) {
         if (difficulty == 4 || state.players.size() != 2) version = DuelSearch::V1;
         if (budget.maxSimulations <= 0 || budget.time.count() <= 0) return 0;
-        if (version != DuelSearch::V1 && lastRound) {
+        if (version != DuelSearch::V1 && lastRound && !budget.pureMcts) {
             // Leave time for a normal search if a large endgame cannot be proven.
             FinalRound solver{start + budget.time * 4 / 5, state.active};
             const int pick = solver.bestMove(state);

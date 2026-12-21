@@ -235,6 +235,45 @@ test('Advanced duels can still take the last mine away from an opponent who can 
   assert.equal(next.depots[take.depot][take.tile].name, '知识 16')
 })
 
+function checkLastRoll(record) {
+  // Share the existing phase-five fixture. First test the final die, then the ship bonus.
+  const history = record.history.slice(0, 140)
+  const { flags } = duelPresets.get('catboost-layered-review')
+  const run = (moves, count) => call(1, moves, [1, record.map, record.map, ...record.castles], 2, 2, record.seed,
+    [...flags, '--search-stats', '--fixed-simulations', String(count)]).data
+  const { choice, actions, searchStats: s } = run(history, 22000)
+  assert.equal(s.lastRollCases, 2646)
+  assert.equal(s.lastRollWeight, 7776)
+  assert.equal(s.lastRollChoices.length, 4)
+  assert.equal(s.lastRollChoices[0], s.shortChoice)
+  assert.equal(actions[choice].kind, 'place')
+  assert.equal(s.lastRollWins[s.lastRollChoices.indexOf(choice)], 180)
+  assert.equal(Math.max(...s.lastRollWins), 180)
+  assert.equal(s.simulations, 11000 + 4 * 2646)
+  assert.equal(s.reusedProjections, 0)
+  for (const depths of [s.turnDepthCounts, s.nextRoundTurnDepthCounts, s.nextRoundDepthCounts])
+    assert.equal(depths.reduce((a, b) => a + b), s.simulations)
+  const follow = run([...history, 5], 640)
+  assert.equal(follow.actions[follow.choice].kind, 'collect')
+  const partial = follow.searchStats
+  assert.equal(partial.lastRollChoices.length, 4)
+  assert.equal(partial.lastRollCases, 80)
+  assert.equal(partial.simulations, 640)
+  assert.ok(partial.lastRollWins.every(x => x >= 0 && x <= partial.lastRollWeight))
+  assert.equal(run(history, 639).searchStats.lastRollCases, 0)
+  assert.equal(run([], 640).searchStats.lastRollCases, 0)
+}
+
+test('Last-roll review rejects incompatible search settings', () => {
+  const reject = (n, level, ...extra) => assert.equal(spawnSync(bin, ['--duel-last-roll', ...extra],
+    { input: `${n} 135 1 ${level} 0 0\n` }).status, 1)
+  reject(2, 1)
+  reject(3, 2)
+  reject(2, 2, '--duel-search', 'v0.9')
+  reject(2, 2, '--duel-finale', 'wins')
+  reject(2, 2, '--duel-last-roll')
+})
+
 test('Final-turn rollout experiment is limited to advanced two-player CatBoost', () => {
   const { version, flags } = duelPresets.get('catboost-endgame')
   const run = (count, level, ...args) => spawnSync(bin, [
@@ -264,6 +303,7 @@ test('Phase-five duels replay a shared opening and reserve paired draws only for
       6, 10, 5, 5, 3, 6,
     ],
   }
+  await t.test('Last-roll review counts all permutations and checks follow-up actions', () => checkLastRoll(record))
   for (const game of [2, 1])
     await writeFile(join(dir, `game-${game}.json`), JSON.stringify({ ...record, game }))
   await assert.rejects(phaseFiveStarts(bin, dir, 2), /已完赛种子/)
@@ -460,6 +500,133 @@ test('Duel tuning preserves the default search and only narrows internal decisio
   assert.equal(run(input, '--duel-search', 'v0.7', ...defaults).status, 1)
   for (const invalid of ['2 135 1 1 0 0\n', '3 135 1 2 0 0\n'])
     assert.equal(run(invalid, '--duel-search', 'v0.9', ...defaults).status, 1)
+})
+test('Pure MCTS explores each legal action once before revisiting and samples fresh worlds', () => {
+  const { version, flags } = duelPresets.get('catboost-pure')
+  const search = n => call(1, [], [2, 3, 11, 3, -2, -2], 2, 2, 86000001,
+    ['--duel-search', version, ...flags, '--search-stats', '--fixed-simulations', String(n)]).data
+  const first = search(1)
+  const count = first.actions.length
+  assert.ok(count > 4)
+  for (const n of [1, count - 1, count, count + 1, 8192]) {
+    const { choice, searchStats: stats } = search(n)
+    assert.equal(stats.simulations, n)
+    assert.equal(stats.rootMoves, count)
+    assert.equal(stats.rootVisited, Math.min(n, count))
+    assert.equal(stats.shortChoice, choice)
+    assert.equal(stats.reusedReveals, 0)
+    assert.equal(stats.reusedProjections, 0)
+    assert.equal(stats.lastRollCases, 0)
+    assert.deepEqual(stats.turnPlan, [])
+    assert.deepEqual(stats.turnBeamNodes, [0, 0, 0, 0])
+    if (n <= count) assert.equal(stats.treeActions, n)
+    if (n === 8192) assert.ok(stats.nextRoundPaths > 0)
+  }
+  for (const extra of [flags, ['--duel-layered'], ['--duel-adaptive'], ['--duel-last-roll'], ['--duel-endgame'],
+    ['--duel-search', 'v0.9'], ['--duel-horizon', 'six'], ['--duel-finale', 'wins'], ['--duel-width-pct', '60']])
+    assert.equal(call(1, [], [0], 2, 2, 135, [...flags, ...extra]).status, 1)
+  assert.equal(call(1, [], [0], 1, 2, 135, flags).status, 1)
+  assert.equal(call(1, [], [0], 2, 3, 135, flags).status, 1)
+})
+test('Layered search separates the beam width from how quickly UCT tries more plans', () => {
+  const input = '2 1 1 2 0 0\n'
+  const run = (...flags) => spawnSync(bin, ['--fixed-simulations', '16384', '--search-stats', ...flags],
+    { input, encoding: 'utf8' })
+  const search = (...flags) => {
+    const { status, stdout } = run(...flags)
+    assert.equal(status, 0)
+    const { choice, searchStats: stats } = JSON.parse(stdout)
+    assert.equal(stats.simulations, 16384)
+    assert.equal(stats.rootVisited, stats.rootMoves)
+    assert.ok(stats.firstReplays > 0)
+    assert.deepEqual(stats.turnPlan, [])
+    delete stats.elapsedUs
+    return { choice, ...stats }
+  }
+  const baseline = search('--duel-layered')
+  assert.deepEqual(baseline, search('--duel-layered', '--duel-turn-beam', '4'))
+  assert.deepEqual(baseline.wideTurnNodes, [0, 0, 0])
+  const all8 = search(...duelPresets.get('catboost-all8').flags)
+  assert.equal(all8.rootMoves, baseline.rootMoves)
+  assert.ok(all8.wideTurnNodes.every(n => n > 0))
+  assert.ok(all8.turnExtraTried[0] > 0)
+  assert.equal(all8.turnExtraTried[1], 0)
+  const double8 = search(...duelPresets.get('catboost-double8').flags)
+  assert.equal(double8.rootMoves, baseline.rootMoves)
+  assert.ok(double8.wideTurnNodes[0] > 0 && double8.wideTurnNodes[1] > 0)
+  assert.equal(double8.wideTurnNodes[2], 0)
+  assert.ok(double8.turnExtraTried[0] > 0)
+  assert.equal(double8.turnExtraTried[1], 0)
+  for (const width of [8, 16]) {
+    const first = search(...duelPresets.get('catboost-first' + width).flags)
+    assert.equal(first.rootMoves, baseline.rootMoves)
+    assert.ok(first.wideTurnNodes[0] > 0)
+    assert.deepEqual(first.wideTurnNodes.slice(1), [0, 0])
+    assert.ok(first.turnExtraNodes[0] > 0 && first.turnExtraNodes[0] <= first.wideTurnNodes[0])
+    assert.equal(first.turnExtraTried[1] > 0, width === 16)
+    const slow = search(...duelPresets.get('catboost-wide' + width).flags)
+    const fast = search(...duelPresets.get('catboost-gradual' + width).flags)
+    assert.equal(fast.rootMoves, baseline.rootMoves)
+    assert.ok(fast.turnExtraNodes[0] > slow.turnExtraNodes[0])
+    if (width === 8) assert.ok(all8.turnExtraNodes[0] > fast.turnExtraNodes[0])
+    assert.ok(fast.turnExtraLeaders[0] > 0)
+    for (const [i, rank] of [4, 8].entries()) {
+      assert.ok(fast.turnExtraLeaders[i] <= fast.turnExtraNodes[i])
+      assert.ok(fast.turnExtraNodes[i] <= fast.turnExtraTried[i])
+      assert.ok(fast.turnExtraTried[i] <= (width - rank) * fast.turnExtraNodes[i])
+    }
+  }
+  for (const interval of [32, 64]) {
+    const stepped = search(...duelPresets.get('catboost-wide8-step' + interval).flags)
+    assert.ok(stepped.turnExtraNodes[0] > 0)
+    assert.equal(stepped.turnExtraNodes[1], 0)
+  }
+  for (const flags of [['--duel-turn-beam', '8'], ['--duel-adaptive', '--duel-turn-pace', '32'],
+    ['--duel-layered', '--duel-turn-pace', '0'], ['--duel-layered', '--duel-turn-pace', 'fast', '--duel-turn-pace', '64'],
+    ['--duel-layered', '--duel-turn-beam', '17'],
+    ['--duel-layered', '--duel-first-turn-only'],
+    ['--duel-layered', '--duel-next-round-only'],
+    [...duelPresets.get('catboost-double8').flags, '--duel-first-turn-only'],
+    [...duelPresets.get('catboost-first8').flags, '--duel-next-round-only'],
+    [...duelPresets.get('catboost-first8').flags, '--duel-first-turn-only'],
+    ['--duel-layered', '--duel-turn-beam', '4', '--duel-turn-beam', '8']])
+    assert.equal(run(...flags).status, 1)
+})
+test('Adaptive future turns expand the beam and actually sample the added complete lines', () => {
+  const input = '2 135 1 2 0 0\n'
+  const run = (count, ...flags) => {
+    const { status, stdout } = spawnSync(bin, ['--fixed-simulations', String(count), '--search-stats', ...flags],
+      { input, encoding: 'utf8' })
+    assert.equal(status, 0)
+    const { choice, actions, searchStats: stats } = JSON.parse(stdout)
+    assert.ok(choice >= 0 && choice < actions.length)
+    assert.equal(stats.simulations, count)
+    assert.deepEqual(stats.turnPlan, [])
+    return { choice, stats }
+  }
+  const adaptive = duelPresets.get('catboost-adaptive').flags
+  const reviewed = duelPresets.get('catboost-adaptive-review').flags
+  const baseline = run(2048, '--duel-layered').stats
+  assert.deepEqual(baseline.turnBeamNodes, [0, 0, 0, 0])
+  assert.equal(run(1, ...adaptive).choice, run(1, '--duel-layered').choice)
+  assert.deepEqual(run(31, ...adaptive).stats.turnBeamNodes.slice(1), [0, 0, 0])
+  const { stats } = run(98304, ...reviewed)
+  assert.equal(stats.rootVisited, baseline.rootMoves)
+  assert.equal(stats.rootMoves, baseline.rootMoves)
+  const { turnBeamNodes: nodes, turnBeamAdded: added, turnBeamTried: tried, turnBeamLeaders: leaders } = stats
+  for (let i = 0; i < 4; i++) {
+    assert.ok(nodes[i] > 0 && (i === 0 || nodes[i] <= nodes[i - 1]))
+    assert.ok(tried[i] > 0 && tried[i] <= added[i] && added[i] <= (4 << i) * nodes[i])
+    assert.ok(leaders[i] <= tried[i])
+  }
+  assert.equal(leaders.reduce((sum, value) => sum + value, 0), nodes[1])
+  assert.ok(leaders.slice(1).some(value => value > 0))
+  assert.ok(run(2048, ...adaptive, '--duel-horizon', 'six').stats.turnBeamNodes[0] > 0)
+  for (const extra of [adaptive, ['--duel-layered'], ['--duel-future-turns'], ['--duel-width-pct', '80'],
+    ['--duel-search', 'v0.9']])
+    assert.equal(spawnSync(bin, [...adaptive, ...extra], { input }).status, 1)
+  for (const invalid of ['3 135 1 2 0 0\n', '2 135 1 1 0 0\n'])
+    assert.equal(spawnSync(bin, adaptive, { input: invalid }).status, 1)
 })
 test('v0.4 accepts separate time budgets and rejects malformed limits', () => {
   function run(...args) {

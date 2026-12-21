@@ -84,7 +84,7 @@ const scores=side=>avg(games,g=>g.scores[side])
 const points=j=>side=>avg(games,g=>g.stats[side][j])
 const perSearch=(j,div)=>side=>sum(games,g=>g.stats[side][j])/sum(games,g=>g.stats[side][0])/div
 const depth=j=>side=>sum(games,g=>g.stats[side][j])/sum(games,g=>g.stats[side][6])
-const deeper=['baseline-143','combined-143','turns-143','focused-143','layered-143'].includes(config.models[0])
+const deeper=['baseline-143','combined-143','turns-143','focused-143','layered-143','pure-143','wide8-143','all8-143','first8-143','first16-143','double8-143'].includes(config.models[0])
 const share=j=>side=>100*depth(j)(side)
 put('stats',table(['平均值','__SHORT__','__OPPONENT__','差值'],[
 stat('终局总分',scores,2),stat('区域大小分',s=>points(3)(s)-points(4)(s)),stat('完工阶段奖励',points(4)),stat('满色奖励',points(5)),stat('每步模拟次数',perSearch(1,1),0),stat('每步用时 (ms)',perSearch(2,1000)),
@@ -103,6 +103,12 @@ const setup={
   'focused-143':'逐动作搜索，缩小内部节点扩展速度并增加骰局复用。',
   'combined-143':'当前轮逐动作搜索，后续轮比较整回合方案，同时采用适度深搜参数。',
   'layered-143':'当前轮逐动作搜索，后续轮比较整回合方案，从第三轮起增加骰局复用。',
+  'pure-143':'纯 MCTS 逐动作使用固定 UCT，独立采样，到第四轮末估值。对手为分层深搜加末轮骰局复核。',
+  'wide8-143':'双方均用分层深搜、原选招节奏和末轮骰局复核。只改下一轮起的整回合束宽，左侧为 8，右侧为 4。',
+  'all8-143':'下一轮起，左侧首次选招就开放全部 8 条候选。右侧保留原分层版束宽 4，起初开放 2 条。双方均开启末轮骰局复核。',
+  'first8-143':'左侧只在下一轮掷骰后的第一个整回合立即开放 8 条。接手玩家和更深层都与右侧相同，束宽 4，起初开放 2 条。双方均开启末轮骰局复核。',
+  'first16-143':'仅下一轮掷骰后的第一个整回合不同，左侧立即开放 16 条，右侧立即开放 8 条。接手玩家和更深层均保持束宽 4，起初开放 2 条。双方均开启末轮骰局复核。',
+  'double8-143':'下一轮掷骰后，双层 8 对先手和后手都立即开放 8 条整回合路线，单层 8 只对先手开放 8 条。其余整回合保持束宽 4，起初开放 2 条。双方均开启末轮骰局复核。',
   'extended-143':'TabM 增加 '+config.added_games+' 盘历史对局训练，对手为当前区域版 CatBoost。',
   'blend-143':'混合版共用 143 列输入，按固定比例加权两版终局分差。对手为当前区域版 CatBoost。',
   'tabm-143':'双方使用相同的 143 列特征和训练划分。TabM 使用 4 个共享权重的子模型，对手为当前区域版 CatBoost。',

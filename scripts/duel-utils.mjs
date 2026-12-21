@@ -11,11 +11,37 @@ export const duelPresets = new Map([
   ['v0.4-focused', { version: 'v0.4', label: 'v0.4 适度深搜', flags: ['--duel-deeper', ...focused] }],
   ['v0.8', { version: 'v0.8', label: 'v0.8 知识估值', flags: [] }],
   ['catboost', { version: 'catboost', label: 'CatBoost 树模型', flags: [] }],
+  ['catboost-pure', { version: 'catboost', label: '纯 MCTS', flags: ['--duel-pure'] }],
   ['catboost-focused', { version: 'catboost', label: 'CatBoost 适度深搜', flags: focused }],
   ['catboost-turns', { version: 'catboost', label: 'CatBoost 跨轮整回合', flags: ['--duel-future-turns'] }],
   ['catboost-combined', { version: 'catboost', label: 'CatBoost 跨轮整回合＋适度深搜',
     flags: ['--duel-future-turns', ...focused] }],
   ['catboost-layered', { version: 'catboost', label: 'CatBoost 分层深搜', flags: ['--duel-layered'] }],
+  ['catboost-layered-review', { version: 'catboost', label: 'CatBoost 分层深搜＋末轮骰局复核',
+    flags: ['--duel-layered', '--duel-last-roll'] }],
+  ['catboost-double8', { version: 'catboost', label: '分层版 · 下一轮双方 8 条全开',
+    flags: ['--duel-layered', '--duel-last-roll', '--duel-turn-beam', '8', '--duel-turn-pace', 'all', '--duel-next-round-only'] }],
+  ...[4, 8].map(width => [`catboost-all${width}`, {
+    version: 'catboost', label: `分层版 · 束宽 ${width} 全开放`,
+    flags: ['--duel-layered', '--duel-last-roll', '--duel-turn-beam', String(width), '--duel-turn-pace', 'all'],
+  }]),
+  ...[8, 16].flatMap(width => {
+    const flags = ['--duel-layered', '--duel-last-roll', '--duel-turn-beam', String(width)]
+    return [
+      [`catboost-wide${width}`, { version: 'catboost', label: `分层版 · 束宽 ${width}`, flags }],
+      [`catboost-first${width}`, { version: 'catboost', label: `分层版 · 首个整回合 ${width} 条全开`,
+        flags: [...flags, '--duel-turn-pace', 'all', '--duel-first-turn-only'] }],
+      [`catboost-gradual${width}`, { version: 'catboost', label: `分层版 · 束宽 ${width} 逐条开放`,
+        flags: [...flags, '--duel-turn-pace', 'fast'] }],
+    ]
+  }),
+  ...[32, 64].map(n => [`catboost-wide8-step${n}`, {
+    version: 'catboost', label: `分层版 · 束宽 8 · 每 ${n} 次开放一条`,
+    flags: ['--duel-layered', '--duel-last-roll', '--duel-turn-beam', '8', '--duel-turn-pace', String(n)],
+  }]),
+  ['catboost-adaptive', { version: 'catboost', label: 'CatBoost 动态整回合', flags: ['--duel-adaptive'] }],
+  ['catboost-adaptive-review', { version: 'catboost', label: 'CatBoost 动态整回合＋末轮骰局复核',
+    flags: ['--duel-adaptive', '--duel-last-roll'] }],
   ['catboost-endgame', { version: 'catboost', label: 'CatBoost 末轮补算', flags: ['--duel-endgame'] }],
   ['catboost-five', { version: 'catboost', label: 'CatBoost 五轮分差', flags: ['--duel-finale', 'margin'] }],
   ['catboost-wins', { version: 'catboost', label: 'CatBoost 五轮胜率复核', flags: ['--duel-finale', 'wins'] }],

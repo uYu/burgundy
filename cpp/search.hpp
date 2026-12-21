@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <chrono>
 #include <limits>
 #include <vector>
@@ -12,7 +13,12 @@ struct Action;
 // policy fixed while varying only the tree and final evaluation horizons.
 enum class DuelHorizon { Default, Tree4, PhaseEnd, Six };
 enum class DuelFinale { Default, Margin, WinReview };
-enum class FutureTurns { Off, Standard, Layered };
+enum class FutureTurns { Off, Standard, Layered, Adaptive };
+enum class TurnPace { Default, Fast, Every32, Every64, All };
+enum class TurnScope { All, FirstTurn, NextRound };
+inline constexpr bool layeredTurns(FutureTurns mode) {
+    return mode == FutureTurns::Layered || mode == FutureTurns::Adaptive;
+}
 
 // Deeper action trees only. Keep root coverage and its UCT constant fixed.
 struct DuelTuning {
@@ -39,6 +45,11 @@ struct MctsBudget {
     bool checkLastTurn = false; // F120 experiment: compare extra lines in the final rollout turn
     DuelFinale finale = DuelFinale::Default; // F120, only during phase five
     FutureTurns futureTurns = FutureTurns::Off; // CatBoost: individual actions until next roll
+    bool lastRoll = false; // CatBoost: compare leading lines over distinct final dice outcomes
+    bool pureMcts = false; // CatBoost: per-action UCT, fresh samples and one leaf evaluation
+    int turnBeam = 4; // Fixed layered beam, independent of how fast UCT admits plans
+    TurnPace turnPace = TurnPace::Default;
+    TurnScope turnScope = TurnScope::All; // Applies to both beam generation and UCT admission
 };
 
 // Baseline in victory points for the learned residual and its training labels.
@@ -69,6 +80,8 @@ struct RootTrialStats {
     int finalists = 0;
     int pairedWorlds = 0;
     int challenger = -1, winsGained = 0, winsLost = 0;
+    int lastRollCases = 0, lastRollWeight = 0;
+    std::vector<int> lastRollChoices, lastRollWins;
     // Tree actions include the selected root move, excluding all rollout moves.
     long long treeActions = 0;
     long long branchingDecisions = 0; // node has at least two distinct edges
@@ -76,9 +89,17 @@ struct RootTrialStats {
     int opponentPaths = 0;
     int nextRoundPaths = 0;
     int reusedReveals = 0; // counts all replayed reveals, possibly several per path
+    int reusedProjections = 0; // repeated public positions at the short evaluation checkpoint
     int firstReplays = 0; // replays at the first boundary only
     int rootMoves = 0, rootVisited = 0;
     int nextRoundCompared = 0; // finished next round, both revisited a move after trying alternatives
+    // Adaptive turns only, by beam width 4/8/16/32. Leaders count widened
+    // nodes by the tier that first introduced their most visited line.
+    std::array<int, 4> turnBeamNodes{}, turnBeamAdded{}, turnBeamTried{}, turnBeamLeaders{};
+    // Fixed beams only. Count explicitly selected plans beyond ranks 4 and 8.
+    std::array<int, 2> turnExtraNodes{}, turnExtraTried{}, turnExtraLeaders{};
+    // Number of expanded fixed beams wider than four: first turn, reply, later rounds.
+    std::array<int, 3> wideTurnNodes{};
     // Bucket d counts simulations with d tree actions after the first reveal.
     // Classify their first action separately from subsequent exploration.
     std::vector<int> nextRoundDepthCounts;

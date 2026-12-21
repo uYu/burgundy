@@ -17,16 +17,26 @@ import time
 import zlib
 
 TEMPLATE = Path(__file__).with_name('region-duel.html')
-DEPTH = ('baseline', 'turns', 'focused', 'combined', 'layered')
+VS_FIRST8 = ('first16', 'double8')
+FULL_BEAMS = ('all8', 'first8', *VS_FIRST8)
+BEAM_MATCHES = ('wide8', *FULL_BEAMS)
+DEPTH = ('baseline', 'turns', 'focused', 'combined', 'layered', 'pure', *BEAM_MATCHES)
 CANDIDATES = {'layout': 'layout-143', 'refit': 'refit-125', 'tabm': 'tabm-143', 'blend': 'blend-143',
               'extended': 'extended-143', **{name: name+'-143' for name in DEPTH}}
-OPPONENTS = {'old': 'ability-125', 'aligned': 'aligned-125', 'layout': 'layout-143'}
+OPPONENTS = {'old': 'ability-125', 'aligned': 'aligned-125', 'layout': 'layout-143',
+             'layered-review': 'layered-review-143', 'first8': 'first8-143'}
 REPORT_LABELS = {'tabm-143': ('TabM', 'TabM', 143),
                  'baseline-143': ('区域版 CatBoost', '原版', 143),
                  'turns-143': ('跨轮整回合搜索', '跨轮版', 143),
                  'focused-143': ('适度深搜', '深搜版', 143),
                  'combined-143': ('跨轮整回合＋适度深搜', '组合版', 143),
                  'layered-143': ('分层深搜', '分层版', 143),
+                 'pure-143': ('纯 MCTS', '纯 MCTS', 143),
+                 'wide8-143': ('分层版 · 束宽 8', '束宽 8', 143),
+                 'all8-143': ('束宽 8 · 全部开放', '束宽 8', 143),
+                 'first8-143': ('首个整回合 8 · 后续 4', '单层 8', 143),
+                 'first16-143': ('单层 16', '单层 16', 143),
+                 'double8-143': ('双层 8', '双层 8', 143),
                  'blend-143': ('混合估值', '混合版', 143),
                  'extended-143': ('增训 TabM', '增训版', 143),
                  'layout-143': ('区域增强版', '区域版', 143),
@@ -53,7 +63,28 @@ def schedule(first_seed):
             for i, (a, b, mask) in enumerate(pairs) for side in (0, 1)]
 
 
-def play(engine, job, ms, live, slot, stop, simulations=None, depth=False, opponent_ms=None):
+def check_beam(probe, widths, who):
+    # The double8 vs first8 arena also reports which turns were widened.
+    if widths == (8, 8):
+        if len(probe) != 14:
+            raise ValueError('Missing turn scope statistics')
+        first, reply, later = probe[11:]
+        if min(first, reply) < 0 or later or (who and reply) or probe[8] > first+reply:
+            raise ValueError('Invalid widening scope for this seat')
+        probe = probe[:11]
+    # Counts above rank eight are a subset of the counts above rank four.
+    thresholds = (4, 8) if widths[0] == 16 else (4,)
+    if len(probe) != 8 + 3*len(thresholds):
+        raise ValueError('Missing UCT coverage statistics')
+    for i, rank in enumerate(thresholds):
+        nodes, tried, leaders = probe[8+3*i:11+3*i]
+        if not 0 <= leaders <= nodes <= tried <= (widths[who]-rank)*nodes:
+            raise ValueError('Invalid UCT coverage for this seat')
+    if len(thresholds) == 2 and any(b > a for a, b in zip(probe[8:11], probe[11:])):
+        raise ValueError('Inconsistent UCT coverage by rank')
+
+
+def play(engine, job, ms, live, slot, stop, simulations=None, depth=False, opponent_ms=None, beam_widths=None):
     cmd = [engine, *map(str, [job['seed'], *job['boards'], job['mask'], job['seat'], ms])]
     if opponent_ms is not None:
         if simulations:
@@ -83,12 +114,15 @@ def play(engine, job, ms, live, slot, stop, simulations=None, depth=False, oppon
                     game = dict(job, first=first, maps=[m0, m1], castles=[c0, c1])
                 elif tag == 'step':
                     choice, actor, sims, us, r, left, right, area, phase, color, *probe = values
+                    who = actor ^ job['seat']
+                    if beam_widths:
+                        check_beam(probe, beam_widths, who)
+                        probe = probe[:8]  # keep the extra fields in the saved move
                     # Frozen older arenas don't emit the last column.
                     if len(probe) not in ((7, 8) if depth else (0,)):
                         raise ValueError('Unexpected search diagnostics')
                     if simulations and sims not in (0, simulations):
                         raise ValueError(f'Unexpected simulation count {sims}')
-                    who = actor ^ job['seat']
                     clock = opponent_ms if who and opponent_ms is not None else ms
                     if us > 1000 * (3 * clock + 500):
                         raise ValueError(f'Interrupted search at step {len(steps)+1}: {us} us')
@@ -170,7 +204,12 @@ def render_report(data):
     if left == 'blend-143':
         pct = data['config']['tabm_percent']
         name = f'{pct}% TabM + {100-pct}% CatBoost'
-    opponent = {'ability-125': '原版 B', 'aligned-125': '复训 B', 'layout-143': '区域版 CatBoost'}[right]
+    opponent = {'ability-125': '原版 B', 'aligned-125': '复训 B', 'layout-143': '区域版 CatBoost',
+                'layered-review-143': '分层版＋末轮复核', 'first8-143': '单层 8'}[right]
+    if left == 'wide8-143':
+        opponent = '分层版 · 束宽 4'
+    if left in ('all8-143', 'first8-143'):
+        opponent = '原分层版 · 束宽 4'
     if 'opponent_ms' in config:
         short = f"{config['ms']/1000:g} 秒方"
         name += f" · {config['ms']/1000:g} 秒"
@@ -215,12 +254,17 @@ def run(args):
     candidate = verified.get('candidate', 'layout')  # Original region arenas predate this field.
     opponent = verified.get('opponent', 'old')
     neural = ('tabm', 'blend', 'extended')
+    review_match = candidate in ('pure', *BEAM_MATCHES)
     if (candidate not in CANDIDATES or opponent not in OPPONENTS or digest != verified['engine'] or
             (opponent == 'aligned' and candidate != 'layout') or
-            ((candidate in neural + DEPTH) != (opponent == 'layout')) or
+            (review_match != (opponent in ('layered-review', 'first8'))) or
+            ((candidate in VS_FIRST8) != (opponent == 'first8')) or
+            ((candidate in neural + DEPTH) != (opponent in ('layout', 'layered-review', 'first8'))) or
             (candidate == 'blend' and verified.get('tabm_percent') not in range(1, 100)) or
-            not all(0 <= verified[k+'_max_error'] < (1e-4 if k in neural else 1e-6)
-                    for k in (candidate, opponent))):
+            (review_match and (verified.get('verified_seats') != [0, 1] or
+                               verified.get('verified_actions', 0) < 50)) or
+            (not review_match and not all(0 <= verified[k+'_max_error'] < (1e-4 if k in neural else 1e-6)
+                                          for k in (candidate, opponent)))):
         raise ValueError('Engine verification required')
     lock = os.open(folder, os.O_RDONLY)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -228,6 +272,23 @@ def run(args):
     config = dict(schema='region-duel-v1', jobs=args.jobs, ms=args.budget_ms,
                   first_seed=args.first_seed, models=[CANDIDATES[candidate],OPPONENTS[opponent]],
                   engine=digest, schedule=hashlib.sha256(json.dumps(tasks).encode()).hexdigest())
+    beam_widths = None
+    if candidate in BEAM_MATCHES:
+        baseline = ['--duel-layered', '--duel-last-roll']
+        width = 16 if candidate == 'first16' else 8
+        flags = [*baseline, '--duel-turn-beam', str(width)]
+        if candidate in FULL_BEAMS:
+            beam_widths = (width, 8 if opponent == 'first8' else 4)
+            flags += ['--duel-turn-pace', 'all']
+        if candidate in ('first8', 'first16'):
+            flags.append('--duel-first-turn-only')
+        if candidate == 'double8':
+            flags.append('--duel-next-round-only')
+        if opponent == 'first8':
+            baseline += ['--duel-turn-beam', '8', '--duel-turn-pace', 'all', '--duel-first-turn-only']
+        if verified.get('flags') != [flags, baseline]:
+            raise ValueError('Unexpected beam or pace settings')
+        config['flags'] = verified['flags']
     if args.simulations:
         config['simulations'] = args.simulations
     if args.opponent_ms is not None:
@@ -277,7 +338,7 @@ def run(args):
                 slot = next(i for i in range(args.jobs) if i not in live)
                 live[slot] = dict(item, steps=0, round=1, scores=[0,0], updated=time.time(), seconds=0)
                 f = pool.submit(play, engine, item, args.budget_ms, live, slot, stop,
-                                args.simulations, candidate in DEPTH, args.opponent_ms)
+                                args.simulations, candidate in DEPTH, args.opponent_ms, beam_widths)
                 pending[f] = slot,item
             if not pending:
                 break

@@ -84,15 +84,18 @@ const engines = versions.map((version, i) => ({
 }))
 const starts = source && await phaseFiveStarts(binary, source, totalGames / 2)
 const finale = presets?.some(p => p.flags.includes('--duel-finale'))
-const futureTurns = presets?.some(p => p.flags.includes('--duel-future-turns') || p.flags.includes('--duel-layered'))
+const pure = presets?.some(p => p.flags.includes('--duel-pure'))
+const futureTurns = presets?.some(p => p.flags.some(flag =>
+  ['--duel-future-turns', '--duel-layered', '--duel-adaptive'].includes(flag)))
 const settings = {
   version: versions[0], ...(compareVersions && { opponentVersion: versions[1] }),
   leftSha256: external ? sha256(binaries[0]) : undefined,
   rightSha256: external ? sha256(binaries[1]) : undefined,
   leftLabel: names[0], rightLabel: names[1],
-  tuning: presets && (futureTurns || finale || pair.some(name => name.endsWith('-focused') || name.endsWith('-endgame')))
+  tuning: presets && (futureTurns || pure || finale || pair.some(name => name.endsWith('-focused') || name.endsWith('-endgame')))
     ? presets.map(p => p.flags.join(' ')).join(' / ') : undefined,
-  searchUnit: futureTurns ? 'future-turns' : bothDeeper ? 'deeper-action' : compareTurns ? 'turn' : deepMatch ? `${deepMatch[1]}-action` : undefined,
+  searchUnit: futureTurns ? 'future-turns' : pure ? 'action' : bothDeeper ? 'deeper-action' :
+    compareTurns ? 'turn' : deepMatch ? `${deepMatch[1]}-action` : undefined,
   horizon: finale ? 'phase-five' : recordSearch ? 'tree4' : undefined,
   castleMatch: starts ? 'recorded' : bothExperts ? 'expert-vs-expert' : compareCastles ? 'expert-vs-random' : undefined,
   firstSeed: starts?.[0].seed ?? firstSeed, totalGames, simulations, mapMode: starts ? 'recorded' : 'random',
@@ -187,14 +190,20 @@ async function play(game) {
         nextRoundPaths, nextRoundTurnDepthCounts, thirdRoundPaths, rootMoves, rootVisited,
         thirdRoundCompared, fourthRoundPaths, fourthRoundCompared, fifthRoundPaths, sixthRoundPaths,
         firstReplays, nextRoundCompared, lastTurnChecks, lastTurnImprovements,
-        shortChoice, challenger, pairedWorlds, winsGained, winsLost } = state.searchStats
+        shortChoice, challenger, pairedWorlds, winsGained, winsLost, reusedProjections,
+        turnBeamNodes, turnBeamAdded, turnBeamTried, turnBeamLeaders,
+        turnExtraNodes, turnExtraTried, turnExtraLeaders,
+        lastRollCases, lastRollWeight, lastRollChoices, lastRollWins } = state.searchStats
       if (simulations && (compareTurns && position.active === 0 ? turnPlan[0] !== state.choice : turnPlan.length > 0))
         throw Error(`第 ${game} 局搜索单位与座位不匹配。`)
       searches.push({ side: position.active, elapsedUs, simulations, treeActions, branchingDecisions, turnDepthCounts,
         opponentTurnPaths, nextRoundPaths, nextRoundTurnDepthCounts, thirdRoundPaths,
         thirdRoundCompared, fourthRoundPaths, fourthRoundCompared, fifthRoundPaths, sixthRoundPaths,
         rootMoves, rootVisited, firstReplays, nextRoundCompared, lastTurnChecks, lastTurnImprovements,
-        shortChoice, challenger, pairedWorlds, winsGained, winsLost })
+        shortChoice, challenger, pairedWorlds, winsGained, winsLost, reusedProjections,
+        ...(turnBeamNodes?.[0] && { turnBeamNodes, turnBeamAdded, turnBeamTried, turnBeamLeaders }),
+        ...(turnExtraNodes?.[0] && { turnExtraNodes, turnExtraTried, turnExtraLeaders }),
+        ...(lastRollCases && { lastRollCases, lastRollWeight, lastRollChoices, lastRollWins }) })
     }
     history.push(state.choice)
     times.push(Math.round(performance.now() - start))
