@@ -230,6 +230,9 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
           << ",\"opponentPaths\":" << stats->opponentPaths << ",\"nextRoundPaths\":" << stats->nextRoundPaths
           << ",\"reusedReveals\":" << stats->reusedReveals << ",\"nextRoundForced\":" << stats->nextRoundForced
           << ",\"nextRoundNewMoves\":" << stats->nextRoundNewMoves << ",\"thirdRoundPaths\":" << stats->thirdRoundPaths
+          << ",\"thirdRoundCompared\":" << stats->thirdRoundCompared << ",\"fourthRoundPaths\":" << stats->fourthRoundPaths
+          << ",\"fourthRoundCompared\":" << stats->fourthRoundCompared << ",\"fifthRoundPaths\":" << stats->fifthRoundPaths
+          << ",\"sixthRoundPaths\":" << stats->sixthRoundPaths
           << ",\"treePhaseEnds\":" << stats->treePhaseEnds << ",\"simulatedPhaseEnds\":" << stats->simulatedPhaseEnds
           << ",\"lastTurnChecks\":" << stats->lastTurnChecks << ",\"lastTurnImprovements\":" << stats->lastTurnImprovements
           << ",\"shortChoice\":" << stats->shortChoice << ",\"challenger\":" << stats->challenger
@@ -270,6 +273,11 @@ int main(int argc, char** argv) {
             if (option == "--duel-turns") {
                 if (budget.fullTurns) throw std::runtime_error("不能重复指定整回合搜索。");
                 budget.fullTurns = true;
+                continue;
+            }
+            if (option == "--duel-future-turns" || option == "--duel-layered") {
+                if (budget.futureTurns != FutureTurns::Off) throw std::runtime_error("不能重复指定跨轮整回合搜索。");
+                budget.futureTurns = option == "--duel-layered" ? FutureTurns::Layered : FutureTurns::Standard;
                 continue;
             }
             if (option == "--duel-deep") {
@@ -366,6 +374,10 @@ int main(int argc, char** argv) {
         }
         if (budget.checkLastTurn && (version != DuelSearch::CatBoost || count != 2 || level != 2))
             throw std::runtime_error("末轮推演实验只支持双人高级档 CatBoost。");
+        if (budget.futureTurns != FutureTurns::Off && (version != DuelSearch::CatBoost || count != 2 || level != 2))
+            throw std::runtime_error("跨轮整回合搜索只支持双人高级档 CatBoost。");
+        if (budget.futureTurns == FutureTurns::Layered && tuningFlags)
+            throw std::runtime_error("分层搜索已预设树内参数。");
         if (budget.finale != DuelFinale::Default && (version != DuelSearch::CatBoost || count != 2 || level != 2 ||
             budget.checkLastTurn || budget.horizon != DuelHorizon::Default))
             throw std::runtime_error("第五阶段实验只支持双人高级档 CatBoost，不能与其他深度或末轮实验混用。");

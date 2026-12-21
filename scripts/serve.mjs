@@ -5,6 +5,7 @@ import { extname, resolve, sep } from 'node:path'
 import { build, root } from './build.mjs'
 
 const binary = process.env.BURGUNDY_ENGINE || build()
+const deepDuel = process.argv.includes('--deep-5s')
 await access(binary, constants.X_OK)
 const web = resolve(root, 'web')
 const types = {
@@ -65,7 +66,11 @@ function queryEngine(body) {
       ' ',
     ) + '\n'
   return new Promise((resolve, reject) => {
-    const args = mode && level === 2 ? ['--budget-ms', '2000'] : []
+    const args = []
+    if (mode && level === 2) {
+      if (deepDuel && count === 2) args.push('--budget-ms', '5000', '--duel-layered')
+      else args.push('--budget-ms', '2000')
+    }
     if (classicSteps) args.push('--classic-steps', String(classicSteps))
     const child = execFile(
       binary, args,
@@ -136,5 +141,5 @@ server.on('error', (e) => {
   process.exitCode = 1
 })
 server.listen(port, host, () =>
-  console.log(`勃艮第城堡  http://${host}:${port}`),
+  console.log(`勃艮第城堡  http://${host}:${port}${deepDuel ? '  双人高级与行动建议 · 每步 5 秒分层深搜' : ''}`),
 )

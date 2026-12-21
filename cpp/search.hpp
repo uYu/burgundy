@@ -12,6 +12,7 @@ struct Action;
 // policy fixed while varying only the tree and final evaluation horizons.
 enum class DuelHorizon { Default, Tree4, PhaseEnd, Six };
 enum class DuelFinale { Default, Margin, WinReview };
+enum class FutureTurns { Off, Standard, Layered };
 
 // Deeper action trees only. Keep root coverage and its UCT constant fixed.
 struct DuelTuning {
@@ -37,6 +38,7 @@ struct MctsBudget {
     DuelTuning tuning{};
     bool checkLastTurn = false; // F120 experiment: compare extra lines in the final rollout turn
     DuelFinale finale = DuelFinale::Default; // F120, only during phase five
+    FutureTurns futureTurns = FutureTurns::Off; // CatBoost: individual actions until next roll
 };
 
 // Baseline in victory points for the learned residual and its training labels.
@@ -83,6 +85,8 @@ struct RootTrialStats {
     int nextRoundForced = 0;
     int nextRoundNewMoves = 0;
     int thirdRoundPaths = 0;
+    int thirdRoundCompared = 0, fourthRoundPaths = 0, fourthRoundCompared = 0;
+    int fifthRoundPaths = 0, sixthRoundPaths = 0;
     int treePhaseEnds = 0;
     int simulatedPhaseEnds = 0;
     int lastTurnChecks = 0, lastTurnImprovements = 0;

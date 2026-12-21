@@ -6,6 +6,39 @@ from scripts.region_duel import paired, render_report, schedule, uncertainty
 
 
 class RegionDuelTest(unittest.TestCase):
+    def test_same_engine_two_clocks(self):
+        html = render_report(dict(config=dict(models=['baseline-143', 'layout-143'],
+                                             ms=5000, opponent_ms=2000)))
+        self.assertIn('区域版 CatBoost · 5 秒<small>143 列', html)
+        self.assertIn('区域版 CatBoost · 2 秒<small>143 列', html)
+        self.assertIn('5 秒方 胜率', html)
+        self.assertNotIn('相同预算', html)
+
+    def test_search_profiles_use_region_weights(self):
+        for profile in ('focused', 'turns', 'combined', 'layered'):
+            html = render_report(dict(config=dict(models=[profile+'-143', 'layout-143'])))
+            self.assertIn('区域版 CatBoost<small>143 列', html)
+            self.assertIn('第三轮双方比较', html)
+            self.assertNotRegex(html, r'__[A-Z_]+__')
+
+    def test_extended_tabm_report(self):
+        html = render_report(dict(config=dict(models=['extended-143', 'layout-143'], added_games=216)))
+        self.assertIn('增训 TabM<small>143 列', html)
+        self.assertIn('"added_games":216', html)
+        self.assertNotRegex(html, r'__[A-Z_]+__')
+
+    def test_blend_report_shows_both_weights(self):
+        html = render_report(dict(config=dict(models=['blend-143', 'layout-143'], tabm_percent=70)))
+        self.assertIn('70% TabM + 30% CatBoost<small>143 列', html)
+        self.assertIn('区域版 CatBoost<small>143 列', html)
+        self.assertNotRegex(html, r'__[A-Z_]+__')
+
+    def test_tabm_faces_production_region(self):
+        html = render_report(dict(config=dict(models=['tabm-143', 'layout-143'])))
+        self.assertIn('TabM<small>143 列', html)
+        self.assertIn('区域版 CatBoost<small>143 列', html)
+        self.assertNotRegex(html, r'__[A-Z_]+__')
+
     def test_matched_refit_opponent(self):
         html = render_report(dict(config=dict(models=['layout-143', 'aligned-125'])))
         self.assertIn('区域增强版<small>143 列', html)

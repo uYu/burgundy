@@ -415,7 +415,8 @@ test('Duel tuning preserves the default search and only narrows internal decisio
   const input = '2 83333 1 2 3 0 6 2 1 2 2 33 33\n'
   const defaults = ['--duel-width-pct', '100', '--duel-exploration-pct', '100',
     '--duel-reveal-min', '8', '--duel-fresh-every', '4']
-  for (const [base, deeper] of [['v0.4-deeper', 'v0.4-focused'], ['v0.9', 'v0.9-focused']]) {
+  for (const [base, deeper] of [['v0.4-deeper', 'v0.4-focused'], ['v0.9', 'v0.9-focused'],
+    ['catboost', 'catboost-focused']]) {
     const { version, flags } = duelPresets.get(base)
     const original = run(input, '--duel-search', version, ...flags)
     assert.equal(original.status, 0)
@@ -434,6 +435,26 @@ test('Duel tuning preserves the default search and only narrows internal decisio
     assert.equal(run(input, '--duel-deeper', ...defaults, flag, '10').status, 1)
   }
   assert.equal(run(input, '--duel-deeper', '--duel-reveal-min').status, 1)
+  const base = run(input, '--duel-search', 'catboost').stats
+  for (const preset of ['catboost-turns', 'catboost-combined', 'catboost-layered']) {
+    const { version, flags } = duelPresets.get(preset)
+    const { status, stats } = run(input, '--duel-search', version, ...flags)
+    assert.equal(status, 0)
+    assert.equal(stats.rootVisited, base.rootMoves)
+    assert.deepEqual(stats.turnPlan, [])
+    const completed = stats.nextRoundTurnDepthCounts.slice(4).reduce((a, b) => a + b, 0)
+    assert.ok(stats.thirdRoundPaths > base.thirdRoundPaths)
+    assert.ok(stats.thirdRoundCompared <= completed && completed <= stats.thirdRoundPaths)
+    const fourth = stats.nextRoundTurnDepthCounts.slice(6).reduce((a, b) => a + b, 0)
+    assert.ok(stats.fourthRoundCompared <= fourth && fourth <= stats.fourthRoundPaths)
+    assert.ok(stats.fourthRoundPaths <= completed)
+    assert.equal(stats.fifthRoundPaths + stats.sixthRoundPaths, 0)
+    if (preset !== 'catboost-turns') assert.ok(stats.thirdRoundCompared > 0)
+  }
+  for (const args of [['--duel-layered'], ['--duel-future-turns'], ['--duel-search', 'v0.9'], defaults])
+    assert.equal(run(input, '--duel-layered', ...args).status, 1)
+  assert.equal(run(input, '--duel-future-turns', '--duel-future-turns').status, 1)
+  assert.equal(run(input, '--duel-future-turns', '--duel-search', 'v0.9').status, 1)
   assert.deepEqual(run(input, ...defaults), run(input, '--duel-search', 'catboost'))
   assert.equal(run(input, '--duel-search', 'v0.4', ...defaults).status, 1)
   assert.equal(run(input, '--duel-search', 'v0.7', ...defaults).status, 1)

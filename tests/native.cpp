@@ -1041,6 +1041,25 @@ void searchInformationBoundary(int players) {
               choose_action(b, 2, tuned, DuelSearch::V0_9, &right) &&
               left.firstReplays == right.firstReplays && left.turnDepthCounts == right.turnDepthCounts &&
               a.players[a.active].dice == originalDice, "Tuned forecasts depend on hidden information");
+        tuned.futureTurns = FutureTurns::Standard;
+        const int future = choose_action(a, 2, tuned, DuelSearch::CatBoost, &left);
+        check(future == choose_action(b, 2, tuned, DuelSearch::CatBoost, &right) &&
+              future == choose_action(a, 2, tuned, DuelSearch::CatBoost) &&
+              left.nextRoundCompared > 0 && left.nextRoundCompared == right.nextRoundCompared &&
+              left.thirdRoundPaths == right.thirdRoundPaths &&
+              left.thirdRoundCompared == right.thirdRoundCompared &&
+              left.nextRoundTurnDepthCounts == right.nextRoundTurnDepthCounts &&
+              left.turnPlan.empty() && a.players[a.active].dice == originalDice,
+              "Future turn plans depended on hidden information or altered the root turn");
+        tuned.futureTurns = FutureTurns::Layered;
+        const int layered = choose_action(a, 2, tuned, DuelSearch::CatBoost, &left);
+        check(layered == choose_action(b, 2, tuned, DuelSearch::CatBoost, &right) &&
+              layered == choose_action(a, 2, tuned, DuelSearch::CatBoost) &&
+              left.reusedReveals == right.reusedReveals && left.reusedReveals > left.firstReplays &&
+              left.fourthRoundCompared == right.fourthRoundCompared &&
+              left.nextRoundTurnDepthCounts == right.nextRoundTurnDepthCounts &&
+              a.players[a.active].dice == originalDice,
+              "Layered search leaked a future draw or changed the current dice");
     }
     check(a.rng == rngBefore, "Analysis changed the live dice stream");
 }

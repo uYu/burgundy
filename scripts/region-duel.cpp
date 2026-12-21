@@ -15,6 +15,15 @@ static_assert(duel_weights::inputSize == 143);
 #endif
 
 namespace {
+#ifdef BURGUNDY_DEPTH_DUEL
+// Both seats use the production model. Only the candidate's search changes.
+constexpr bool searchOnly = true;
+constexpr bool tuneTree = BURGUNDY_DEPTH_DUEL == 2 || BURGUNDY_DEPTH_DUEL == 3;
+constexpr bool turnSearch = BURGUNDY_DEPTH_DUEL == 1 || BURGUNDY_DEPTH_DUEL == 3;
+#else
+constexpr bool searchOnly = false;
+#endif
+
 void check(bool condition) {
     if (!condition) throw std::runtime_error("invalid match or replay");
 }
@@ -33,7 +42,7 @@ void verify() {
                 check(round == r);
                 s.abilityModel = false;
                 std::cout << catBoostMargin(s) << ' ';
-                s.abilityModel = true;
+                s.abilityModel = !searchOnly;
                 std::cout << catBoostMargin(s) << '\n';
             }
             int choice;
@@ -45,7 +54,8 @@ void verify() {
     }
 }
 
-void play(unsigned seed, int mFirst, int mSecond, int mask, int candidateSeat, int ms) {
+void play(unsigned seed, int mFirst, int mSecond, int mask, int candidateSeat, int ms, int simulations,
+          int opponentMs) {
     check((mask == 0 || mask == 3) && (candidateSeat == 0 || candidateSeat == 1) && ms > 0);
     const int first = newGame(2, seed, {mFirst,mSecond}, {-2,-2}, mask).active;
     const std::vector<int> maps{first ? mSecond : mFirst, first ? mFirst : mSecond};
@@ -56,17 +66,30 @@ void play(unsigned seed, int mFirst, int mSecond, int mask, int candidateSeat, i
               << castles[0] << ' ' << castles[1] << std::endl;
     MctsBudget budget;
     budget.time = std::chrono::milliseconds(ms);
+    check(simulations >= 0 && opponentMs > 0 && (!simulations || ms == opponentMs));
+    if (simulations) budget.maxSimulations = simulations;
     std::vector<int> history;
     while (!s.finished) {
         const int seat = s.active;
         // Select the root player's evaluator once, including all opponent rollouts.
-        s.abilityModel = seat != candidateSeat;
+        s.abilityModel = !searchOnly && seat != candidateSeat;
+        auto current = budget;
+        if (seat != candidateSeat) current.time = std::chrono::milliseconds(opponentMs);
+#ifdef BURGUNDY_DEPTH_DUEL
+        if (seat == candidateSeat) {
+            if (tuneTree) current.tuning = {60, 80, 4, 6};
+            if (turnSearch) current.futureTurns = FutureTurns::Standard;
+            if (BURGUNDY_DEPTH_DUEL == 4) current.futureTurns = FutureTurns::Layered;
+        }
+#endif
         RootTrialStats stats;
         const int round = 5 * (s.phase - 1) + s.round;
         const auto started = std::chrono::steady_clock::now();
-        const int choice = choose_action(s, 2, budget, DuelSearch::CatBoost, &stats);
+        const int choice = choose_action(s, 2, current, DuelSearch::CatBoost, &stats);
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - started).count();
+        if (simulations && stats.simulations && stats.simulations != simulations)
+            throw std::runtime_error("incomplete fixed simulation budget");
         check(history.size() < 2000 && choice >= 0);
         const auto action = legalActions(s).at(choice);
         ActionReport report;
@@ -75,7 +98,13 @@ void play(unsigned seed, int mFirst, int mSecond, int mask, int candidateSeat, i
         std::cout << "step " << choice << ' ' << seat << ' ' << stats.simulations << ' ' << us
                   << ' ' << round << ' ' << s.players[0].score << ' ' << s.players[1].score
                   << ' ' << report.points.region << ' ' << report.points.phaseBonus
-                  << ' ' << report.points.colorBonus << std::endl;
+                  << ' ' << report.points.colorBonus;
+        if (searchOnly)
+            std::cout << ' ' << stats.treeActions << ' ' << stats.nextRoundCompared
+                      << ' ' << stats.thirdRoundPaths << ' ' << stats.thirdRoundCompared
+                      << ' ' << stats.fourthRoundPaths << ' ' << stats.rootMoves << ' ' << stats.rootVisited
+                      << ' ' << stats.fourthRoundCompared;
+        std::cout << std::endl;
     }
     State replay = newGame(2, seed, maps, castles, mask);
     int round = 0;
@@ -95,9 +124,10 @@ int main(int argc, char** argv) try {
     std::cin.tie(nullptr);
     if (argc == 2 && std::string(argv[1]) == "--verify") verify();
     else {
-        check(argc == 7);
+        check(argc == 7 || argc == 8 || argc == 9);
         play(std::stoul(argv[1]), std::stoi(argv[2]), std::stoi(argv[3]),
-             std::stoi(argv[4]), std::stoi(argv[5]), std::stoi(argv[6]));
+             std::stoi(argv[4]), std::stoi(argv[5]), std::stoi(argv[6]),
+             argc >= 8 ? std::stoi(argv[7]) : 0, std::stoi(argv[argc == 9 ? 8 : 6]));
     }
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

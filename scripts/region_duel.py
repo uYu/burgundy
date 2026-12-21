@@ -17,9 +17,19 @@ import time
 import zlib
 
 TEMPLATE = Path(__file__).with_name('region-duel.html')
-CANDIDATES = {'layout': 'layout-143', 'refit': 'refit-125'}
-OPPONENTS = {'old': 'ability-125', 'aligned': 'aligned-125'}
-REPORT_LABELS = {'layout-143': ('区域增强版', '区域版', 143),
+DEPTH = ('baseline', 'turns', 'focused', 'combined', 'layered')
+CANDIDATES = {'layout': 'layout-143', 'refit': 'refit-125', 'tabm': 'tabm-143', 'blend': 'blend-143',
+              'extended': 'extended-143', **{name: name+'-143' for name in DEPTH}}
+OPPONENTS = {'old': 'ability-125', 'aligned': 'aligned-125', 'layout': 'layout-143'}
+REPORT_LABELS = {'tabm-143': ('TabM', 'TabM', 143),
+                 'baseline-143': ('区域版 CatBoost', '原版', 143),
+                 'turns-143': ('跨轮整回合搜索', '跨轮版', 143),
+                 'focused-143': ('适度深搜', '深搜版', 143),
+                 'combined-143': ('跨轮整回合＋适度深搜', '组合版', 143),
+                 'layered-143': ('分层深搜', '分层版', 143),
+                 'blend-143': ('混合估值', '混合版', 143),
+                 'extended-143': ('增训 TabM', '增训版', 143),
+                 'layout-143': ('区域增强版', '区域版', 143),
                  'refit-125': ('复训 B', '复训 B', 125)}
 LABELS = [str(i) for i in range(1, 10)] + ['10' + x for x in 'abcdefgh'] + ['14']
 
@@ -43,11 +53,21 @@ def schedule(first_seed):
             for i, (a, b, mask) in enumerate(pairs) for side in (0, 1)]
 
 
-def play(engine, job, ms, live, slot, stop):
+def play(engine, job, ms, live, slot, stop, simulations=None, depth=False, opponent_ms=None):
     cmd = [engine, *map(str, [job['seed'], *job['boards'], job['mask'], job['seat'], ms])]
+    if opponent_ms is not None:
+        if simulations:
+            raise ValueError('Cannot mix fixed simulations with two clocks')
+        cmd.extend(['0', str(opponent_ms)])
+    elif simulations:
+        cmd.append(str(simulations))
     start = time.monotonic()
     steps, rounds = [], []
     stats = [[0]*6 for _ in range(2)]
+    if depth:
+        # Search count and sums of per-search averages over rounds 1..20.
+        for side in stats:
+            side.extend([0]*6)
     first = winner = None
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as child:
         try:
@@ -62,17 +82,37 @@ def play(engine, job, ms, live, slot, stop):
                         raise ValueError('Unexpected initiative')
                     game = dict(job, first=first, maps=[m0, m1], castles=[c0, c1])
                 elif tag == 'step':
-                    choice, actor, sims, us, r, left, right, area, phase, color = values
-                    if us > 1000 * (3 * ms + 500):
+                    choice, actor, sims, us, r, left, right, area, phase, color, *probe = values
+                    # Frozen older arenas don't emit the last column.
+                    if len(probe) not in ((7, 8) if depth else (0,)):
+                        raise ValueError('Unexpected search diagnostics')
+                    if simulations and sims not in (0, simulations):
+                        raise ValueError(f'Unexpected simulation count {sims}')
+                    who = actor ^ job['seat']
+                    clock = opponent_ms if who and opponent_ms is not None else ms
+                    if us > 1000 * (3 * clock + 500):
                         raise ValueError(f'Interrupted search at step {len(steps)+1}: {us} us')
                     steps.append(values)
                     # Aggregate in model order: candidate, opponent.
-                    who = actor ^ job['seat']
                     side = stats[who]
                     if sims:
                         side[0] += 1
                         side[1] += sims
                         side[2] += us
+                        if depth and r <= 20:
+                            actions, compared, third, both, fourth, roots, visited, *last = probe
+                            if not (0 <= both <= third <= sims and 0 <= fourth <= third
+                                    and 0 <= compared <= sims and 0 < visited <= roots):
+                                raise ValueError('Inconsistent tree depth counters')
+                            side[6] += 1
+                            for k, count in enumerate(probe[:5], 7):
+                                side[k] += count / sims
+                            if last:
+                                if not 0 <= last[0] <= fourth:
+                                    raise ValueError('Inconsistent fourth round comparison count')
+                                if len(side) == 12:
+                                    side.append(0)
+                                side[12] += last[0] / sims
                     side[3] += area
                     side[4] += phase
                     side[5] += color
@@ -124,11 +164,20 @@ def uncertainty(pairs):
 
 
 def render_report(data):
-    left, right = data['config']['models']
+    config = data['config']
+    left, right = config['models']
     name, short, columns = REPORT_LABELS[left]
-    opponent = {'ability-125': '原版 B', 'aligned-125': '复训 B'}[right]
+    if left == 'blend-143':
+        pct = data['config']['tabm_percent']
+        name = f'{pct}% TabM + {100-pct}% CatBoost'
+    opponent = {'ability-125': '原版 B', 'aligned-125': '复训 B', 'layout-143': '区域版 CatBoost'}[right]
+    if 'opponent_ms' in config:
+        short = f"{config['ms']/1000:g} 秒方"
+        name += f" · {config['ms']/1000:g} 秒"
+        opponent += f" · {config['opponent_ms']/1000:g} 秒"
     return (TEMPLATE.read_text().replace('__NAME__', name).replace('__SHORT__', short)
             .replace('__COLUMNS__', str(columns)).replace('__OPPONENT__', opponent)
+            .replace('__RIGHT_COLUMNS__', right.split('-')[-1])
             .replace('__MATCH__', json.dumps(data, separators=(',', ':'))))
 
 
@@ -165,9 +214,13 @@ def run(args):
     digest = hashlib.sha256(engine.read_bytes()).hexdigest()
     candidate = verified.get('candidate', 'layout')  # Original region arenas predate this field.
     opponent = verified.get('opponent', 'old')
+    neural = ('tabm', 'blend', 'extended')
     if (candidate not in CANDIDATES or opponent not in OPPONENTS or digest != verified['engine'] or
             (opponent == 'aligned' and candidate != 'layout') or
-            not all(0 <= verified[k+'_max_error'] < 1e-6 for k in (candidate, opponent))):
+            ((candidate in neural + DEPTH) != (opponent == 'layout')) or
+            (candidate == 'blend' and verified.get('tabm_percent') not in range(1, 100)) or
+            not all(0 <= verified[k+'_max_error'] < (1e-4 if k in neural else 1e-6)
+                    for k in (candidate, opponent))):
         raise ValueError('Engine verification required')
     lock = os.open(folder, os.O_RDONLY)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -175,6 +228,16 @@ def run(args):
     config = dict(schema='region-duel-v1', jobs=args.jobs, ms=args.budget_ms,
                   first_seed=args.first_seed, models=[CANDIDATES[candidate],OPPONENTS[opponent]],
                   engine=digest, schedule=hashlib.sha256(json.dumps(tasks).encode()).hexdigest())
+    if args.simulations:
+        config['simulations'] = args.simulations
+    if args.opponent_ms is not None:
+        if candidate not in DEPTH or args.simulations is not None or not 1 <= args.opponent_ms <= 30000:
+            raise ValueError('Separate clocks require a search arena and time budgets of 1–30000 ms')
+        config['opponent_ms'] = args.opponent_ms
+    if candidate == 'blend':
+        config['tabm_percent'] = verified['tabm_percent']
+    if candidate == 'extended':
+        config['added_games'] = verified['added_games']
     db = sqlite3.connect(folder/'match.sqlite', timeout=15)
     db.executescript("""
     CREATE TABLE IF NOT EXISTS run(id INTEGER PRIMARY KEY CHECK(id=1),config TEXT,started REAL,
@@ -213,7 +276,8 @@ def run(args):
                 item = waiting.pop(0)
                 slot = next(i for i in range(args.jobs) if i not in live)
                 live[slot] = dict(item, steps=0, round=1, scores=[0,0], updated=time.time(), seconds=0)
-                f = pool.submit(play,engine,item,args.budget_ms,live,slot,stop)
+                f = pool.submit(play, engine, item, args.budget_ms, live, slot, stop,
+                                args.simulations, candidate in DEPTH, args.opponent_ms)
                 pending[f] = slot,item
             if not pending:
                 break
@@ -267,8 +331,15 @@ if __name__ == '__main__':
     p.add_argument('--dir', required=True, type=Path)
     p.add_argument('--first-seed', type=int, default=76000001)
     p.add_argument('--jobs', type=int, default=8)
-    p.add_argument('--budget-ms', type=int, default=2000)
+    budget = p.add_mutually_exclusive_group()
+    budget.add_argument('--budget-ms', type=int, default=2000)
+    p.add_argument('--opponent-ms', type=int, help='Opponent budget in ms, defaults to --budget-ms')
+    budget.add_argument('--simulations', type=int, help='Exact visits per search, with a 30s timeout')
     args = p.parse_args()
+    if args.simulations is not None:
+        if args.simulations <= 0:
+            p.error('Simulation count must be positive')
+        args.budget_ms = 30000
     if not (0 < args.first_seed <= 2**32-36 and 1 <= args.jobs <= 72 and 1 <= args.budget_ms <= 30000):
         p.error('Invalid match parameters')
     run(args)

@@ -25,6 +25,9 @@
 #include "game.hpp"
 #include "region_features.hpp"
 #include "value_model.hpp"
+#ifdef BURGUNDY_NEURAL_DUEL
+#include "neural-duel.hpp"
+#endif
 
 #include <array>
 #include <iterator>
@@ -33,9 +36,8 @@ namespace burgundy {
 
 // CatBoost was trained on round starts. Feature 0 is shared by both seats,
 // all other inputs are signed score or public feature differences.
-template<int inputSize, const auto& splits, const auto& paths, const auto& leaves>
-inline double predictDuelTree(const State& s, double planning) {
-    static_assert(std::size(paths) == std::size(leaves));
+template<int inputSize>
+inline std::array<float, inputSize> duelInputs(const State& s, double planning) {
     const auto left = valueFeatures(s, 0), right = valueFeatures(s, 1);
     std::array<float, inputSize> x;
     x[0] = (s.phase - 1) * 5 + s.round;
@@ -64,6 +66,12 @@ inline double predictDuelTree(const State& s, double planning) {
         for (std::size_t i = 0; i < left.size(); ++i) x[i + 3] = left[i] - right[i];
     }
 
+    return x;
+}
+
+template<const auto& splits, const auto& paths, const auto& leaves, std::size_t N>
+inline double predictDuelTree(const std::array<float, N>& x) {
+    static_assert(std::size(paths) == std::size(leaves));
     // Compare each distinct split once. The low nibble selects the original
     // leaf, the high nibble its seat-reversed counterpart in the same tree.
     std::array<unsigned char, std::size(splits)> bits;
@@ -84,14 +92,29 @@ inline double predictDuelTree(const State& s, double planning) {
 }
 
 inline double duelTreeCorrection(const State& s, double planning) {
+#if defined(BURGUNDY_NEURAL_DUEL)
+    // In this arena the second evaluator is the production region CatBoost.
+    using namespace duel_weights;
+    const auto x = duelInputs<inputSize>(s, planning);
+    if (s.abilityModel) return predictDuelTree<splits, paths, leaves>(x);
+#ifdef BURGUNDY_TABM_PERCENT
+    static_assert(BURGUNDY_TABM_PERCENT > 0 && BURGUNDY_TABM_PERCENT < 100);
+    constexpr double fraction = BURGUNDY_TABM_PERCENT / 100.0;
+    return fraction * neural::correction(x) +
+           (1 - fraction) * predictDuelTree<splits, paths, leaves>(x);
+#else
+    return neural::correction(x);
+#endif
+#else
 #if !defined(BURGUNDY_ABILITY_MODEL) && !defined(BURGUNDY_F120_MODEL)
     if (s.abilityModel) {
         using namespace ability_weights;
-        return predictDuelTree<inputSize, splits, paths, leaves>(s, planning);
+        return predictDuelTree<splits, paths, leaves>(duelInputs<inputSize>(s, planning));
     }
 #endif
     using namespace duel_weights;
-    return predictDuelTree<inputSize, splits, paths, leaves>(s, planning);
+    return predictDuelTree<splits, paths, leaves>(duelInputs<inputSize>(s, planning));
+#endif
 }
 
 } // namespace burgundy

@@ -21,7 +21,7 @@ section{background:white;border:1px solid var(--rule);border-radius:16px;padding
 <section class="hero" id="summary"></section>
 <section id="courts"></section>
 <div class="grid">
-<section><div class="line"><h2>分组战绩</h2><small>从 __NAME__ 看</small></div><div class="scroll" id="groups"></div><p class="note fine">同一开局打两盘，固定地图、推荐起点和先后手，交换模型。总分相同时按引擎破平规则计胜。</p></section>
+<section><div class="line"><h2>分组战绩</h2><small>从 __NAME__ 看</small></div><div class="scroll" id="groups"></div><p class="note fine">同一开局打两盘，固定地图、推荐起点和先后手，双方交换座位。总分相同时按引擎破平规则计胜。</p></section>
 <section><div class="line"><h2>得分与搜索</h2><small>只统计完赛对局</small></div><div class="scroll" id="stats"></div><p class="note fine">区域大小分与完工阶段奖励分开统计。每步模拟和搜索用时只计实际展开模拟的决策。强制行动和终局求解可提前结束。</p></section>
 </div>
 <section><div class="line"><h2>按开局核对换座结果</h2><small>比分顺序均为 __NAME__ ∶ __OPPONENT__</small></div><div class="scroll" id="history"></div></section>
@@ -46,7 +46,8 @@ const first=g=>g.first===g.seat, same=g=>g.boards[0]===g.boards[1]
 const map=i=>d.labels[i-1], mode=g=>g.mask?'开扩展':'关扩展'
 const track=p=>'<div class="track"><span style="width:'+100*p+'%"></span></div>'
 const table=(headers,rows)=>'<table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr class="'+(r.rule?'rule':'')+'">'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>'
-const meanTime=n?avg(games,g=>g.seconds):142*config.ms/1000
+const meanTime=n?avg(games,g=>g.seconds):142*(config.simulations?config.simulations/20000:(config.ms+(config.opponent_ms??config.ms))/2000)
+const clocks=config.opponent_ms?config.ms/1000+' 秒 / '+config.opponent_ms/1000+' 秒':config.ms/1000+' 秒'
 const queue=d.live.map(g=>g?Math.max(2,meanTime-g.seconds):0)
 for(let i=n+live.length;i<total;i++)queue[queue.indexOf(Math.min(...queue))]+=meanTime
 const eta=d.now+Math.max(...queue)
@@ -59,8 +60,8 @@ const pairCount=x=>pairs.filter(p=>p[0]===x).length
 const pairText='换座完成 '+pairs.length+' / 36 组　·　__SHORT__ 双胜 '+pairCount(1)+'　各胜一盘 '+pairCount(.5)+'　双负 '+pairCount(0)
 const interval=d.ci?'<p>按开局配对的 95% 区间　胜率 '+d.ci[0].map(pct).join(' 至 ')+'　·　场均净胜分 '+d.ci[1].map(x=>fmt(x,2)).join(' 至 ')+'</p>':''
 put('summary','<div class="line"><strong>已完赛 '+n+' / 72 盘　'+pct(n/total)+'</strong><small>已用 '+duration(d.now-d.started)+'　·　'+finish+'</small></div>'+track(n/total)+
-'<div class="versus"><div class="team new">__NAME__<small>__COLUMNS__ 列 · '+(n?fmt(avg(games,g=>g.scores[0]))+' 分/盘':'等待首盘')+'</small></div><div class="big"><b class="new">'+wins+'</b><span>∶</span>'+(n-wins)+'</div><div class="team">__OPPONENT__<small>125 列 · '+(n?fmt(avg(games,g=>g.scores[1]))+' 分/盘':'等待首盘')+'</small></div></div>'+
-'<div class="metrics">'+small('__SHORT__ 胜率',pct(avg(games,win)))+small('场均净胜分',(avg(games,margin)>0?'+':'')+fmt(avg(games,margin),2))+small('活跃对局',live.length+' / '+config.jobs)+small('每步预算',config.ms/1000+' 秒')+'</div><p>'+pairText+'</p>'+interval)
+'<div class="versus"><div class="team new">__NAME__<small>__COLUMNS__ 列 · '+(n?fmt(avg(games,g=>g.scores[0]))+' 分/盘':'等待首盘')+'</small></div><div class="big"><b class="new">'+wins+'</b><span>∶</span>'+(n-wins)+'</div><div class="team">__OPPONENT__<small>__RIGHT_COLUMNS__ 列 · '+(n?fmt(avg(games,g=>g.scores[1]))+' 分/盘':'等待首盘')+'</small></div></div>'+
+'<div class="metrics">'+small('__SHORT__ 胜率',pct(avg(games,win)))+small('场均净胜分',(avg(games,margin)>0?'+':'')+fmt(avg(games,margin),2))+small('活跃对局',live.length+' / '+config.jobs)+small('每步预算',config.simulations?config.simulations+' 次模拟':clocks)+'</div><p>'+pairText+'</p>'+interval)
 byId('courts').hidden=!live.length
 put('courts','<div class="line"><h2>正在进行</h2><small>左侧为 __NAME__，实时分数不计入总战绩</small></div><div class="cards">'+live.map(g=>{
 const who=g.maps?map(g.maps[g.seat])+' 图'+(first(g)?'先手':'后手'):'准备中'
@@ -82,8 +83,13 @@ return [name,fmt(x,k),fmt(y,k),delta(x-y,k)]
 const scores=side=>avg(games,g=>g.scores[side])
 const points=j=>side=>avg(games,g=>g.stats[side][j])
 const perSearch=(j,div)=>side=>sum(games,g=>g.stats[side][j])/sum(games,g=>g.stats[side][0])/div
+const depth=j=>side=>sum(games,g=>g.stats[side][j])/sum(games,g=>g.stats[side][6])
+const deeper=['baseline-143','combined-143','turns-143','focused-143','layered-143'].includes(config.models[0])
+const share=j=>side=>100*depth(j)(side)
 put('stats',table(['平均值','__SHORT__','__OPPONENT__','差值'],[
-stat('终局总分',scores,2),stat('区域大小分',s=>points(3)(s)-points(4)(s)),stat('完工阶段奖励',points(4)),stat('满色奖励',points(5)),stat('每步模拟次数',perSearch(1,1),0),stat('每步用时 (ms)',perSearch(2,1000))
+stat('终局总分',scores,2),stat('区域大小分',s=>points(3)(s)-points(4)(s)),stat('完工阶段奖励',points(4)),stat('满色奖励',points(5)),stat('每步模拟次数',perSearch(1,1),0),stat('每步用时 (ms)',perSearch(2,1000)),
+...(deeper?[stat('树内动作数',depth(7),2),stat('第二轮双方比较 (%)',share(8),2),stat('进入第三轮 (%)',share(9),2),stat('第三轮双方比较 (%)',share(10),2),stat('进入第四轮 (%)',share(11),2)]:[]),
+...(deeper&&games.length&&games.every(g=>g.stats.every(s=>s.length>12))?[stat('第四轮双方比较 (%)',share(12),2)]:[])
 ]))
 const score=g=>!g?'待开赛':g.win===undefined?'第 '+g.round+' 轮':'<b class="'+(g.win?'plus':'minus')+'">'+g.scores.join(' ∶ ')+' '+(g.win?'胜':'负')+'</b>'
 const all=[...games,...live], seeds=[...new Set(all.map(g=>g.seed))].sort((a,b)=>b-a)
@@ -91,8 +97,20 @@ put('history',seeds.length?table(['组别','种子','先手图 / 后手图','板
 const list=all.filter(g=>g.seed===s), g=list[0], completed=list.filter(g=>g.win!==undefined)
 return [Math.ceil(g.game/2),s,g.boards.map(map).join(' / '),mode(g),score(list.find(r=>r.maps&&first(r))),score(list.find(r=>r.maps&&!first(r))),completed.length===2?delta(avg(completed,margin)):'—']
 })):'等待开局')
-const setup=config.models[1]==='aligned-125'?'两边的训练样本、库存过滤和 125 列基础特征一致。区域增强版额外使用 18 列区域特征。':config.models[0]==='refit-125'?'两边均使用 B 的 125 列特征。复训 B 只替换训练样本，未增加区域特征。':'区域增强版使用 B 的 125 列特征和新增的 18 列区域特征。'
-put('footer',setup+'开赛于 '+time(d.started)+'　·　异常重试 '+d.errors+' 次　·　双方使用相同搜索算法和每步预算。开扩展包含白城堡和新板块。完赛后按 36 个开局成对重采样 10,000 次，估计胜率和净胜分的 95% 区间。')
+const setup={
+  'baseline-143':'双方使用相同的原版搜索、特征和权重，交换座位时预算跟随各自的参赛方。',
+  'turns-143':'当前轮逐动作搜索，后续轮比较整回合方案。',
+  'focused-143':'逐动作搜索，缩小内部节点扩展速度并增加骰局复用。',
+  'combined-143':'当前轮逐动作搜索，后续轮比较整回合方案，同时采用适度深搜参数。',
+  'layered-143':'当前轮逐动作搜索，后续轮比较整回合方案，从第三轮起增加骰局复用。',
+  'extended-143':'TabM 增加 '+config.added_games+' 盘历史对局训练，对手为当前区域版 CatBoost。',
+  'blend-143':'混合版共用 143 列输入，按固定比例加权两版终局分差。对手为当前区域版 CatBoost。',
+  'tabm-143':'双方使用相同的 143 列特征和训练划分。TabM 使用 4 个共享权重的子模型，对手为当前区域版 CatBoost。',
+  'refit-125':'两边均使用 B 的 125 列特征。复训 B 只替换训练样本，未增加区域特征。',
+  'layout-143':config.models[1]==='aligned-125'?'两边的训练样本、库存过滤和 125 列基础特征一致。区域增强版额外使用 18 列区域特征。':'区域增强版使用 B 的 125 列特征和新增的 18 列区域特征。'
+}[config.models[0]]
+const method=deeper?'双方使用同一版 CatBoost。树深指标只统计第 1 至 20 轮的搜索，逐步等权。当前轮计作第一轮，双方比较要求在树内走完整轮且双方各自重选过已比较的分支。':'双方使用相同搜索算法和每步预算。'
+put('footer',setup+'开赛于 '+time(d.started)+'　·　异常重试 '+d.errors+' 次　·　'+method+'开扩展包含白城堡和新板块。完赛后按 36 个开局成对重采样 10,000 次，估计胜率和净胜分的 95% 区间。')
 document.title='__NAME__ '+wins+' ∶ '+(n-wins)+' __OPPONENT__ · '+n+'/72'
 if(running)setTimeout(()=>location.reload(),5000)
 </script>

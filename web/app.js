@@ -373,7 +373,7 @@ function settings() {
     <label>AI 行动速度<select name="speed">${speeds.map(({name, plan, dice, preview, moving, result}, index) =>
       `<option value="${index}"${index === (g.speed ?? 1) ? ' selected' : ''}>${name} · ${preview ? `预告 ${plan / 1000} 秒，选择 ${(dice + preview) / 1000} 秒，执行 ${moving / 1000} 秒，结算 ${result / 1000} 秒` : `间隔 ${result / 1000} 秒`}</option>`
     ).join('')}</select></label>
-    <p class="muted">标准和观赏会先在行动栏预告整条路线。棋盘上的编号与行动栏对应，沿箭头看下一处。点「暂停」可逐步看。快速和极速跳过演示，仍可点行动清单回看。高级 AI 每步最多思考约 2 秒。</p>
+    <p class="muted">标准和观赏会先在行动栏预告整条路线。棋盘上的编号与行动栏对应，沿箭头看下一处。点「暂停」可逐步看。快速和极速跳过演示，仍可点行动清单回看。高级 AI 默认每步最多思考约 2 秒，双人深搜实验为 5 秒。</p>
     <label class="quick-option"><input type="checkbox" name="quick"${g.doubleClick ? ' checked' : ''}>双击同一地块、落点或货物直接确认</label>
     <h3>棋桌快捷操作</h3>
     <dl class="shortcuts">

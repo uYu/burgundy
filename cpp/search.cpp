@@ -901,17 +901,22 @@ struct RevealPool {
     };
     std::priority_queue<Draw> draws;
 
-    std::optional<std::uint32_t> revisit(int visit, std::uint32_t fresh, const DuelTuning* tuning) {
+    std::optional<std::uint32_t> revisit(int visit, std::uint32_t fresh, const DuelTuning* tuning,
+                                         bool distant) {
         // Periodically sample independently, even on frequently visited paths.
         if (tuning) {
-            if (visit % tuning->freshEvery == 0) return std::nullopt;
-            visit -= visit / tuning->freshEvery;
+            const int interval = distant ? 8 : tuning->freshEvery;
+            if (visit % interval == 0) return std::nullopt;
+            visit -= visit / interval;
         }
-        // After the initial draws, grow towards ceil(sqrt(n) / 2)
-        // on pooled visits, retaining v0.7's ceil(sqrt(8n)) otherwise.
+        // Beyond the first new roll, layered search grows each pool more
+        // slowly (sqrt(n)/4 instead of sqrt(n)/2), without capping its size.
         const std::uint64_t count = draws.size();
-        if (tuning ? (count < static_cast<unsigned>(tuning->minReveals) || 4 * count * count < static_cast<unsigned>(visit))
-                    : count * count < 8ULL * visit) {
+        const bool grow = tuning
+            ? count < static_cast<unsigned>(distant ? 2 : tuning->minReveals) ||
+              (distant ? 16 : 4) * count * count < static_cast<unsigned>(visit)
+            : count * count < 8ULL * visit;
+        if (grow) {
             draws.push({fresh, 1, visit});
             return std::nullopt;
         }
@@ -937,9 +942,9 @@ void expand(InformationSet& node, const State& s, const std::vector<Action>& leg
 // One edge per complete line. Do not conflate two plans with the same
 // first move. The earlier rollout may fall outside the wider beam.
 void expandTurns(InformationSet& node, const State& s, const std::vector<Action>& legal,
-                 TurnPlanner& planner, const std::vector<int>& prior = {}) {
+                 TurnPlanner& planner, const std::vector<int>& prior = {}, int width = 6) {
     std::vector<TurnPlan> plans;
-    planner.plan(s, legal, 6, TurnPolicy::Basic, nullptr, &plans);
+    planner.plan(s, legal, width, TurnPolicy::Basic, nullptr, &plans);
     if (!prior.empty() && std::none_of(plans.begin(), plans.end(),
             [&](const TurnPlan& plan) { return plan.moves == prior; }))
         plans.push_back({prior, 0});
@@ -1559,6 +1564,12 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                          int trialsPerMove = 0, RootTrialStats* stats = nullptr, RootPuct* puct = nullptr) {
     const bool duel = version != DuelSearch::V1;
     const bool fullTurns = version == DuelSearch::V0_4 && budget.fullTurns;
+    // Keep the current roll's complete action set. Below a new observation,
+    // search both players' full turns without committing across a reveal.
+    const bool futureTurns = version == DuelSearch::CatBoost && budget.futureTurns != FutureTurns::Off;
+    const bool layered = futureTurns && budget.futureTurns == FutureTurns::Layered;
+    if (layered) budget.tuning = {60, 80, 4, 6};
+    const auto turnNode = [&](int rounds) { return fullTurns || (futureTurns && rounds > 0); };
     const bool focused = version == DuelSearch::V0_8 || usesPlanningValue(version) ||
                          (version == DuelSearch::V0_4 && budget.deeperActions);
     if (focused && !budget.tuning.valid()) throw std::invalid_argument("invalid duel tuning");
@@ -1643,11 +1654,12 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
         std::optional<double> shortLead;
         int treeDepth = 0, nextRoundDepth = 0;
         int treeTurns = 0, nextRoundTurns = 0;
-        unsigned compared = 0;
+        unsigned compared = 0, thirdCompared = 0, fourthCompared = 0;
         bool opponentInTree = false, opponentTurn = false;
         Outcome* deferred = nullptr;
         for (int step = 0; step < 32 * treeLimit; ++step) {
             const int actor = s.active, phase = s.phase, round = s.round;
+            const bool wholeTurn = turnNode(completed);
             Action action;
             if (node) {
                 if (step != 0) {
@@ -1657,7 +1669,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                     edge = &selectEdge(*node, widening * widthScale, innerUct);
                 }
                 action = edge->action;
-                if (fullTurns) {
+                if (wholeTurn) {
                     // Reuse the regular transition for every action, including
                     // optional purchases and mandatory chains. Only the last
                     // action may change turns or reveal new information.
@@ -1679,8 +1691,12 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                     // already sampled alternative after trying another one.
                     if (completed == 1 && node->tried >= 2 && edge->visits > 1)
                         compared |= 1u << actor;
+                    if (completed == 2 && node->tried >= 2 && edge->visits > 1)
+                        thirdCompared |= 1u << actor;
+                    if (completed == 3 && node->tried >= 2 && edge->visits > 1)
+                        fourthCompared |= 1u << actor;
                     if (edge->visits == 1) ++node->tried;
-                    const int length = fullTurns ? static_cast<int>(edge->turn.size()) : 1;
+                    const int length = wholeTurn ? static_cast<int>(edge->turn.size()) : 1;
                     treeDepth += length;
                     stats->branchingDecisions += node->edges.size() > 1;
                     opponentInTree |= actor != root.active;
@@ -1699,16 +1715,16 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                 if (duel && completed < 2 && freshTurn(s)) {
                     // Continue from the chosen full line. End now advances the
                     // original sampled world, including any new public reveal.
-                    const bool record = fullTurns && deferred;
+                    const bool record = wholeTurn && deferred;
                     pick = planner.plan(s, moves, 2, rolloutPolicy, &s, record ? &rolloutPlans : nullptr);
                     if (record) deferred->firstTurn = std::move(rolloutPlans.front().moves);
                     action = Action{Kind::End};
                 } else {
                     pick = greedyAction(s, moves, version, planner.scratch, estate);
                     action = moves[pick];
-                    if (fullTurns && deferred) deferred->firstTurn.push_back(pick);
+                    if (wholeTurn && deferred) deferred->firstTurn.push_back(pick);
                 }
-                if (deferred && !fullTurns) { deferred->firstMove = pick; deferred = nullptr; }
+                if (deferred && !wholeTurn) { deferred->firstMove = pick; deferred = nullptr; }
             }
             if ((widen && completed == 0) || (focused && node && completed + 1 < treeLimit)) {
                 if (applyBeforeReveal(s, action)) {
@@ -1719,7 +1735,8 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                     if (completed && s.round == 1) canonicalizeSupply(s);
                     std::optional<std::uint32_t> replay;
                     if (node && edge->visits > 1)
-                        replay = pools[edge].revisit(edge->visits - 1, fresh, focused ? &budget.tuning : nullptr);
+                        replay = pools[edge].revisit(edge->visits - 1, fresh, focused ? &budget.tuning : nullptr,
+                                                     layered && completed > 0);
                     shuffleWorld(s, replay.value_or(fresh));
                     revealRound(s);
                     if (replay) {
@@ -1753,7 +1770,7 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                     opponentTurn |= actor != root.active;
                     nextRoundTurns += phase != root.phase || round != root.round;
                 }
-            } else if (node && fullTurns) {
+            } else if (node && wholeTurn) {
                 throw std::logic_error("incomplete turn plan");
             }
             const bool boundary = duel ? roundEnded : (actor == root.active && (s.active != actor || roundEnded));
@@ -1787,12 +1804,14 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
                 outcome.child = tree.size();
                 auto& child = tree.emplace_back();
                 legalActions(s, moves);
-                if (fullTurns) expandTurns(child, s, moves, planner, outcome.firstTurn);
+                // completed now refers to the child, which may be the first turn after a roll.
+                const bool turnChild = turnNode(completed);
+                if (turnChild) expandTurns(child, s, moves, planner, outcome.firstTurn, futureTurns ? 4 : 6);
                 else expand(child, s, moves, planner.scratch, mergeTiles);
                 if (!fresh) {
-                    if (mergeTiles) outcome.firstMove = representativeMove(s, moves, outcome.firstMove);
+                    if (mergeTiles && !turnChild) outcome.firstMove = representativeMove(s, moves, outcome.firstMove);
                     const auto first = std::find_if(child.edges.begin(), child.edges.end(),
-                        [&](const Edge& e) { return fullTurns ? e.turn == outcome.firstTurn
+                        [&](const Edge& e) { return turnChild ? e.turn == outcome.firstTurn
                                                              : e.legalIndex == outcome.firstMove; });
                     if (first == child.edges.end()) throw std::logic_error("missing first rollout move");
                     child.visits = first->visits = 1;
@@ -1803,6 +1822,9 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
             }
             node = &tree[outcome.child];
             if (stats && boundary && completed == 2) ++stats->thirdRoundPaths;
+            if (stats && boundary && completed == 3) ++stats->fourthRoundPaths;
+            if (stats && boundary && completed == 4) ++stats->fifthRoundPaths;
+            if (stats && boundary && completed == 5) ++stats->sixthRoundPaths;
         }
         std::array<double, 4> margins;
         const bool projected = version == DuelSearch::V0_4 || version == DuelSearch::V0_5 ||
@@ -1835,6 +1857,8 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
             stats->simulatedPhaseEnds += s.finished || s.phase != root.phase;
             stats->opponentTurnPaths += opponentTurn;
             stats->nextRoundCompared += nextRoundTurns >= 2 && compared == 3;
+            stats->thirdRoundCompared += nextRoundTurns >= 4 && thirdCompared == 3;
+            stats->fourthRoundCompared += nextRoundTurns >= 6 && fourthCompared == 3;
             auto countDepth = [](std::vector<int>& counts, int depth) {
                 if (depth >= static_cast<int>(counts.size())) counts.resize(depth + 1);
                 ++counts[depth];
