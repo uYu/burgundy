@@ -76,7 +76,10 @@ function queryEngine(body) {
     const args = []
     if (mode && level === 2) {
       if (duelProfile && count === 2) args.push('--budget-ms', '5000', ...duelProfile[2])
-      else args.push('--budget-ms', '2000')
+      else {
+        args.push('--budget-ms', '2000')
+        if (count === 2) args.push('--duel-shared')
+      }
     }
     if (classicSteps) args.push('--classic-steps', String(classicSteps))
     const child = execFile(

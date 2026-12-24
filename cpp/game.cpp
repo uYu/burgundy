@@ -57,8 +57,18 @@ void preparePhase(State& s) {
     for (int& good : s.phaseGoods) good = draw(s.goodsBag);
 }
 
+void fillTrackOrder(const PublicState& s, std::vector<int>& result) {
+    result.resize(s.players.size());
+    std::iota(result.begin(), result.end(), 0);
+    std::sort(result.begin(), result.end(), [&](int a, int b){
+        const auto& p = s.players[a];
+        const auto& q = s.players[b];
+        return std::tie(p.ships, p.knowledge[27], p.trackTie) > std::tie(q.ships, q.knowledge[27], q.trackTie);
+    });
+}
+
 void beginRound(PublicState& s) {
-    s.order = trackOrder(s);
+    fillTrackOrder(s, s.order);
     s.turnIndex = 0;
     s.active = s.order.front();
     for (auto& p : s.players) p.used.fill(false);
@@ -404,13 +414,8 @@ const BoardIndex& boardIndex(int map) {
 }
 
 std::vector<int> trackOrder(const PublicState& s) {
-    std::vector<int> result(s.players.size());
-    std::iota(result.begin(), result.end(), 0);
-    std::sort(result.begin(), result.end(), [&](int a, int b){
-        const auto& p = s.players[a];
-        const auto& q = s.players[b];
-        return std::tie(p.ships, p.knowledge[27], p.trackTie) > std::tie(q.ships, q.knowledge[27], q.trackTie);
-    });
+    std::vector<int> result;
+    fillTrackOrder(s, result);
     return result;
 }
 

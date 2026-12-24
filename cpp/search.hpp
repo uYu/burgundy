@@ -50,6 +50,7 @@ struct MctsBudget {
     int turnBeam = 4; // Fixed layered beam, independent of how fast UCT admits plans
     TurnPace turnPace = TurnPace::Default;
     TurnScope turnScope = TurnScope::All; // Applies to both beam generation and UCT admission
+    bool sharedTree = false; // Four workers, one action tree for a CatBoost duel
 };
 
 // Baseline in victory points for the learned residual and its training labels.
@@ -73,6 +74,8 @@ int heuristicFirstAction(const State& state, const std::vector<Action>& legal,
                          DuelSearch version = DuelSearch::V1);
 std::vector<int> heuristicActionOrder(const State& state, const std::vector<Action>& legal);
 struct RootTrialStats {
+    std::vector<int> perWorker;
+    int collisions = 0;
     int candidates = 0;
     int trialVisits = 0;
     int simulations = 0;

@@ -167,6 +167,27 @@ test('Duel versions accept a shared simulation cap and reject unknown versions',
   assert.equal(search('--duel-search', 'invalid').status, 1)
   assert.equal(search('--duel-search').status, 1)
 })
+test('Shared duels use one simulation budget and preserve the replay action indices', () => {
+  const run = (...args) => call(1, [], [1, 6, 6, 18, 2], 2, 2, 97530001,
+    ['--fixed-simulations', '2048', '--search-stats', ...args])
+  const baseline = run().data
+  assert.equal(baseline.searchStats.perWorker, undefined)
+  const { status, data } = run('--duel-shared')
+  assert.equal(status, 0)
+  assert.deepEqual(data.actions, baseline.actions)
+  assert.ok(data.actions[data.choice])
+  const stats = data.searchStats
+  assert.equal(stats.perWorker.length, 4)
+  assert.equal(stats.perWorker.reduce((a, b) => a + b, 0), 2048)
+  assert.equal(stats.simulations, 2048)
+  assert.equal(stats.turnDepthCounts.reduce((a, b) => a + b, 0), 2048)
+  assert.equal(stats.rootMoves, baseline.searchStats.rootMoves)
+  assert.equal(stats.rootVisited, stats.rootMoves)
+  assert.ok(stats.collisions >= 0)
+  for (const extra of [['--duel-pure'], ['--duel-shared'], ['--duel-search', 'v0.9'], ['--duel-layered']])
+    assert.equal(run('--duel-shared', ...extra).status, 1)
+})
+
 function advancedReplay(seed, map, castle, history, ...flags) {
   const input = [2, seed, 1, 2, history.length, ...history, 1, map, map, castle, castle]
   const { status, stdout } = spawnSync(bin, ['--fixed-simulations', '2048', '--search-stats', ...flags],

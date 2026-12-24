@@ -242,6 +242,11 @@ void snapshot(ostream& o, const State& s, const std::vector<Entry>& log, int cho
           << ",\"lastRollCases\":" << stats->lastRollCases << ",\"lastRollWeight\":" << stats->lastRollWeight
           << ",\"lastRollChoices\":";
         numbers(o, stats->lastRollChoices);
+        if (!stats->perWorker.empty()) {
+            o << ",\"perWorker\":";
+            numbers(o, stats->perWorker);
+            o << ",\"collisions\":" << stats->collisions;
+        }
         o << ",\"lastRollWins\":";
         numbers(o, stats->lastRollWins);
         o << ",\"turnBeamNodes\":";
@@ -285,6 +290,11 @@ int main(int argc, char** argv) {
             const std::string_view option(argv[i]);
             if (option == "--search-stats") {
                 reportStats = true;
+                continue;
+            }
+            if (option == "--duel-shared") {
+                if (budget.sharedTree) throw std::runtime_error("不能重复指定共享树。");
+                budget.sharedTree = true;
                 continue;
             }
             if (option == "--duel-pure") {
@@ -445,6 +455,7 @@ int main(int argc, char** argv) {
             budget.checkLastTurn || budget.horizon != DuelHorizon::Default))
             throw std::runtime_error("第五阶段实验只支持双人高级档 CatBoost，不能与其他深度或末轮实验混用。");
         const bool focused = budget.deeperActions || version == DuelSearch::V0_8 || usesPlanningValue(version);
+        if (tuningFlags && budget.sharedTree) throw std::runtime_error("共享树不支持自定义搜索参数。");
         if (tuningFlags && (!focused || count != 2 || level != 2))
             throw std::runtime_error("树内参数只支持双人高级档 v0.4 --duel-deeper、v0.8、v0.9 或 catboost。");
         if (budget.horizon != DuelHorizon::Default && (count != 2 || level != 2 ||

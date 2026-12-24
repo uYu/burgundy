@@ -4,6 +4,10 @@
 #include "value_model.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <exception>
+#include <mutex>
+#include <thread>
 #include <array>
 #include <cmath>
 #include <deque>
@@ -142,8 +146,14 @@ struct Destinations {
     const Destination* begin() const { return entries.data(); }
     const Destination* end() const { return begin() + size; }
     Destination top;
+    void reset(double waiting) {
+        entries[0] = top = {-1, waiting};
+        size = 1;
+    }
     void add(int cell, double value) {
-        if (!size || value > top.value) top = {cell, value};
+        const bool better = value > top.value;
+        top.cell = better ? cell : top.cell;
+        top.value = better ? value : top.value;
         entries[size++] = {cell, value};
     }
 };
@@ -175,7 +185,7 @@ int connectorCost(const PublicState& s, const Player& p, const Estate& e, int ta
 
 void destinations(const PublicState& s, const Player& p, const Estate& e, const Tile& t, double horizon,
                   Destinations& options, Links links = Links::None) {
-    options.add(-1, 0.65 * horizon);
+    options.reset(0.65 * horizon);
     const double benefit = tileBenefit(s, p, e, t, horizon);
     auto siteValue = [&](int i) {
         const int size = e.board.size[i];
@@ -658,24 +668,30 @@ struct FinalRound {
     int root;
     int nodes = 0;
 
+    // Keep parent moves and state alive while a deeper frame is created.
+    // Siblings share capacity only. Each child still starts from its parent.
+    struct Frame { std::vector<Action> moves; PublicState next; };
+    std::deque<Frame> frames{};
+
     int bestMove(const PublicState& s) {
         int pick = -1;
         return solve(s, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), &pick) ? pick : -1;
     }
 
-    std::optional<int> solve(const PublicState& s, int alpha, int beta, int* pick = nullptr) {
+    std::optional<int> solve(const PublicState& s, int alpha, int beta, int* pick = nullptr, std::size_t depth = 0) {
         if ((nodes++ % 64 == 0) && Clock::now() >= deadline) return std::nullopt;
         if (s.finished) {
             const int diff = s.players[root].score - s.players[1 - root].score;
             if (diff != 0) return 2 * diff;
             return ranking(s).front() == root ? 1 : -1;
         }
-        const auto moves = legalActions(s);
+        if (depth == frames.size()) frames.emplace_back();
+        auto& [moves, next] = frames[depth];
+        legalActions(s, moves);
         const auto& p = s.players[s.active];
         const bool doubles = !p.used[0] && !p.used[1] && p.dice[0] == p.dice[1];
         const bool maximize = s.active == root;
         int best = maximize ? std::numeric_limits<int>::min() : std::numeric_limits<int>::max();
-        PublicState next;
         // Try scoring moves first. Keep blocking moves even when they do not
         // score directly: taking the opponent's only tile can decide the game.
         for (Kind kind : {Kind::Place, Kind::Collect, Kind::Sell, Kind::End, Kind::Workers,
@@ -690,7 +706,7 @@ struct FinalRound {
                 if (kind == Kind::Take && s.turnIndex == 1 && (p.used[0] || p.used[1]) && a.die >= 0) continue;
                 next = s;
                 applyBeforeReveal(next, a); // no more reveals in the final round
-                const auto result = solve(next, alpha, beta);
+                const auto result = solve(next, alpha, beta, nullptr, depth + 1);
                 if (!result) return std::nullopt;
                 if (maximize ? *result > best : *result < best) {
                     best = *result;
@@ -809,23 +825,46 @@ int TurnPlanner::plan(const State& s, const std::vector<Action>& legal, int widt
                 }
             }, policy == TurnPolicy::Reserves ? Links::Visible : Links::None, true);
         }
-        std::stable_sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) {
-            return a.score > b.score;
-        });
         count = 0;
-        for (const Step& step : steps) {
+        auto admit = [&](const Step& step) {
             auto& child = next[count];
             child.state = lines[step.parent].state;
             applyActionEffects(child.state, step.action);
             if (std::any_of(next.begin(), next.begin() + count, [&](const Line& other) {
                 return sameTurnPosition(child.state, other.state);
-            })) continue;
+            })) return;
             child.first = step.first;
             if (plans) {
                 child.moves = lines[step.parent].moves;
                 child.moves.push_back(step.index);
             }
-            if (++count == width) break;
+            ++count;
+        };
+        // The common two-line rollout needs just two *distinct* states.
+        // Strict comparisons keep the insertion order of equal scores.
+        // If the runner-up is a duplicate, resume the full stable scan.
+        if (width == 2 && steps.size() > 2) {
+            const Step* first = &steps[0];
+            const Step* second = &steps[1];
+            if (second->score > first->score) std::swap(first, second);
+            for (std::size_t i = 2; i < steps.size(); ++i) {
+                const auto* candidate = &steps[i];
+                if (candidate->score > first->score) {
+                    second = first;
+                    first = candidate;
+                } else if (candidate->score > second->score) second = candidate;
+            }
+            admit(*first);
+            admit(*second);
+        }
+        if (count < width) {
+            std::stable_sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) {
+                return a.score > b.score;
+            });
+            for (std::size_t i = count ? 2 : 0; i < steps.size(); ++i) {
+                admit(steps[i]);
+                if (count == width) break;
+            }
         }
         lines.swap(next);
     }
@@ -851,6 +890,7 @@ using Reveal = std::vector<std::uint8_t>;
 Reveal revealedAfter(const State& s, int phase, int round) {
     Reveal reveal;
     if (phase == s.phase && round == s.round) return reveal;
+    reveal.reserve(1 + 2 * s.players.size());
     reveal.push_back(s.whiteDie);
     for (const Player& p : s.players)
         reveal.insert(reveal.end(), p.dice.begin(), p.dice.end());
@@ -868,7 +908,11 @@ Reveal revealedAfter(const State& s, int phase, int round) {
     return reveal;
 }
 
+struct ParallelNode;
+struct RevealPool;
 struct Outcome {
+    ParallelNode* sharedChild = nullptr;
+    bool building = false;
     std::size_t child = 0; // tree index zero is reserved for the root
     int firstMove = -1;
     double firstTotal = 0;
@@ -877,6 +921,8 @@ struct Outcome {
 };
 
 struct Edge {
+    RevealPool* sharedPool = nullptr;
+    int pending = 0;
     Action action;
     int legalIndex;
     int visits = 0;
@@ -894,6 +940,22 @@ struct InformationSet {
     int visits = 0;
     int tried = 0;
     std::vector<Edge> edges;
+};
+
+// Default two-player CatBoost only. All workers visit the same nodes.
+// Each worker owns a nonmoving arena and scratch state, retained until all join.
+struct ParallelNode : InformationSet {
+    std::atomic_flag busy = ATOMIC_FLAG_INIT;
+    void lock() {
+        int spins = 0;
+        while (busy.test_and_set(std::memory_order_acquire)) {
+            if (++spins == 64) {
+                std::this_thread::yield();
+                spins = 0;
+            }
+        }
+    }
+    void unlock() { busy.clear(std::memory_order_release); }
 };
 
 // Progressively widen the chance outcomes of a single action. Each
@@ -1453,6 +1515,7 @@ const Edge* runnerUp(const std::vector<Edge>& edges, const Edge& winner) {
 
 const InformationSet* knownChild(const Edge& edge, const std::deque<InformationSet>& tree) {
     const auto next = edge.outcomes.find(Reveal{});
+    if (next != edge.outcomes.end() && next->second.sharedChild) return next->second.sharedChild;
     if (next == edge.outcomes.end() || !next->second.child) return nullptr;
     return &tree[next->second.child];
 }
@@ -2202,6 +2265,370 @@ int informationSetSearch(State root, const std::vector<Action>& legal, std::uint
     return best;
 }
 
+// Nodes and chance pools stay at stable addresses until all four workers join.
+// Only the owning worker appends to its arena. A parent lock protects edge
+// statistics, reveal draws, and publication of each fully initialized child.
+struct Arena {
+    std::deque<ParallelNode> nodes;
+    std::deque<RevealPool> chance;
+    RootTrialStats data{};
+    int collisions = 0;
+    std::exception_ptr error;
+};
+struct TraceEdge {
+    ParallelNode* node;
+    Edge* edge;
+    int seat;
+};
+
+Edge& selectShared(ParallelNode& n, double width, double uct) {
+    const int limit = std::min(int(n.edges.size()), 2 + int(width * std::sqrt(n.visits)));
+    const double bonus = uct * std::sqrt(std::log1p(n.visits));
+    double bestScore = -std::numeric_limits<double>::infinity();
+    Edge* best = &n.edges.front();
+    for (int i = 0; i < limit; ++i) {
+        Edge& e = n.edges[i];
+        if (!e.visits) return e;
+        // Count in-flight visits for exploration; impute the completed mean
+        // minus five points for each pending rollout. No edits to e.total.
+        const int done = e.visits - e.pending;
+        const double score =
+            done ? e.total / done - 5.0 * e.pending / e.visits + bonus / std::sqrt(e.visits) : -1e8 - e.pending;
+        if (score > bestScore) {
+            best = &e;
+            bestScore = score;
+        }
+    }
+    return *best;
+}
+
+int sharedSearch(State root, const std::vector<Action>& legal, std::uint32_t seed, MctsBudget budget,
+                 std::chrono::steady_clock::time_point start, RootTrialStats* output) {
+    constexpr int workers = 4;
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = start + budget.time;
+    constexpr auto version = DuelSearch::CatBoost;
+    constexpr int treeLimit = 4;
+    const bool reachesSettlement = (5 - root.phase) * 5 + 6 - root.round <= treeLimit;
+    canonicalizeSupply(root);
+    ParallelNode head;
+    TurnPlanner init;
+    expand(head, root, legal, init.scratch, true);
+    const int first = representativeMove(root, legal, init.plan(root, legal, 6, TurnPolicy::Basic));
+    auto it =
+        std::find_if(head.edges.begin(), head.edges.end(), [&](const Edge& e) { return e.legalIndex == first; });
+    if (it != head.edges.end()) std::rotate(head.edges.begin(), it, it + 1);
+    if (head.edges.size() == 1) return head.edges.front().legalIndex;
+    std::mt19937 random(seed);
+    std::vector<std::uint32_t> worlds;
+    worlds.reserve(8192);
+    std::array<Arena, workers> arenas;
+    std::atomic<bool> failed{false};
+    auto run = [&](int tid) {
+        Arena& arena = arenas[tid];
+        try {
+            State s;
+            TurnPlanner planner;
+            std::vector<Action> moves;
+            std::vector<TraceEdge> path;
+            path.reserve(32);
+            RootTrialStats* stats = &arena.data;
+            while (!failed.load(std::memory_order_relaxed) && Clock::now() < deadline) {
+                ParallelNode* node = &head;
+                s = root;
+                path.clear();
+                int completed = 0;
+                std::optional<double> shortLead;
+                std::uint32_t world = 0;
+                int treeDepth = 0, nextRoundDepth = 0, treeTurns = 0, nextRoundTurns = 0;
+                unsigned compared = 0, thirdCompared = 0, fourthCompared = 0;
+                bool opponentInTree = false, opponentTurn = false;
+                Outcome* deferred = nullptr;
+                ParallelNode* owner = nullptr;
+                int deferredSeat = -1;
+                for (int step = 0; step < 32 * treeLimit; ++step) {
+                    const int actor = s.active, phase = s.phase, round = s.round;
+                    Action action;
+                    Edge* edge = nullptr;
+                    int ticket = 0;
+                    bool draw = false;
+                    std::optional<std::uint32_t> replay;
+                    std::uint32_t fresh = 0;
+                    if (node) {
+                        std::lock_guard<ParallelNode> lock(*node);
+                        if (!step && (node->visits >= budget.maxSimulations || Clock::now() >= deadline)) return;
+                        edge = &selectShared(*node, !step ? 1.5 : (completed ? 0.25 : 0.5), 5.0);
+                        if (!step) {
+                            const auto index = std::size_t(edge->visits);
+                            if (index == worlds.size()) worlds.push_back(random());
+                            world = worlds[index];
+                        }
+                        action = edge->action;
+                        ++node->visits;
+                        ticket = ++edge->visits;
+                        ++edge->pending;
+                        path.push_back({node, edge, actor});
+                        // A comparison requires an observed result, not a pending visit.
+                        if (node->tried >= 2 && edge->visits > edge->pending) {
+                            if (completed == 1) compared |= 1u << actor;
+                            if (completed == 2) thirdCompared |= 1u << actor;
+                            if (completed == 3) fourthCompared |= 1u << actor;
+                        }
+                        ++treeDepth;
+                        stats->branchingDecisions += node->edges.size() > 1;
+                        opponentInTree |= actor != root.active;
+                        if (phase != root.phase || round != root.round) {
+                            if (!nextRoundDepth) {
+                                if (node->edges.size() == 1)
+                                    ++stats->nextRoundForced;
+                                else if (ticket == 1)
+                                    ++stats->nextRoundNewMoves;
+                            }
+                            ++nextRoundDepth;
+                        }
+                        if (completed + 1 < treeLimit) {
+                            draw = applyBeforeReveal(s, action);
+                            if (draw) {
+                                fresh = completed == 0 ? world : s.rng();
+                                if (ticket > 1) {
+                                    if (!edge->sharedPool) edge->sharedPool = &arena.chance.emplace_back();
+                                    replay = edge->sharedPool->revisit(ticket - 1, fresh, &budget.tuning, false);
+                                }
+                            }
+                        } else
+                            apply(s, action);
+                    } else {
+                        const auto estate = inspect(s.players[s.active]);
+                        legalActions(s, moves, estate);
+                        int pick;
+                        if (completed < 2 && freshTurn(s)) {
+                            pick = planner.plan(s, moves, 2, TurnPolicy::Basic, &s);
+                            action = Action{Kind::End};
+                        } else {
+                            pick = greedyAction(s, moves, version, planner.scratch, estate);
+                            action = moves[pick];
+                        }
+                        if (deferred && deferred->firstMove < 0) deferred->firstMove = pick;
+                        if (completed == 0) {
+                            draw = applyBeforeReveal(s, action);
+                            fresh = world;
+                        } else
+                            apply(s, action);
+                    }
+                    if (draw) {
+                        if (completed && s.round == 1) canonicalizeSupply(s);
+                        shuffleWorld(s, replay.value_or(fresh));
+                        revealRound(s);
+                        if (replay) {
+                            if (s.phase != 5 || s.round != 5) shuffleWorld(s, fresh);
+                            ++stats->reusedReveals;
+                            stats->firstReplays += completed == 0;
+                        }
+                    }
+                    const bool boundary = s.phase != phase || s.round != round;
+                    if (node && boundary && !s.finished)
+                        for (auto& p : s.players)
+                            if (p.dice[0] > p.dice[1]) std::swap(p.dice[0], p.dice[1]);
+                    if (node && (s.finished || boundary || s.active != actor)) {
+                        ++treeTurns;
+                        opponentTurn |= actor != root.active;
+                        nextRoundTurns += phase != root.phase || round != root.round;
+                    }
+                    if (node && phase == root.phase && (s.finished || s.phase != phase)) ++stats->treePhaseEnds;
+                    if (s.finished) break;
+                    if (boundary && ++completed == treeLimit) break;
+                    if (!node || ticket == 1) {
+                        if (completed >= 2) break;
+                        node = nullptr;
+                        continue;
+                    }
+                    auto key = revealedAfter(s, phase, round);
+                    const bool hasReveal = !key.empty();
+                    const bool checkpoint = boundary && completed == 2 && !reachesSettlement;
+                    ParallelNode* child = nullptr;
+                    Outcome* outcome = nullptr;
+                    bool novel = false;
+                    {
+                        std::lock_guard<ParallelNode> lock(*node);
+                        auto entry = edge->outcomes.try_emplace(std::move(key));
+                        novel = entry.second;
+                        auto& record = entry.first->second;
+                        if (!record.building) {
+                            outcome = &record;
+                            child = record.sharedChild;
+                            if (!child) record.building = true;
+                            if (checkpoint && !novel) {
+                                shortLead = record.shortLead;
+                                ++stats->reusedProjections;
+                            }
+                        }
+                    }
+                    // A different worker is building this outcome. Do a rollout
+                    // without touching its pending first choice or partial estimate.
+                    if (!outcome) {
+                        ++arena.collisions;
+                        if (completed >= 2) break;
+                        node = nullptr;
+                        continue;
+                    }
+                    if (novel && checkpoint)
+                        shortLead = outcome->shortLead = projectedLead(s, inspectDuel(s), version);
+                    if (novel && hasReveal) {
+                        owner = node;
+                        deferred = outcome;
+                        deferredSeat = s.active;
+                        node = nullptr;
+                        continue;
+                    }
+                    if (!child) {
+                        child = &arena.nodes.emplace_back();
+                        legalActions(s, moves);
+                        expand(*child, s, moves, planner.scratch, true);
+                        if (!novel) {
+                            const int k = representativeMove(s, moves, outcome->firstMove);
+                            auto prior = std::find_if(child->edges.begin(), child->edges.end(),
+                                                      [&](const Edge& e) { return e.legalIndex == k; });
+                            if (prior == child->edges.end()) throw std::logic_error("shared first move");
+                            child->visits = prior->visits = child->tried = 1;
+                            prior->total = outcome->firstTotal;
+                        }
+                        std::lock_guard<ParallelNode> lock(*node);
+                        outcome->sharedChild = child;
+                        outcome->building = false;
+                    }
+                    node = child;
+                    if (boundary && completed == 2) ++stats->thirdRoundPaths;
+                    if (boundary && completed == 3) ++stats->fourthRoundPaths;
+                }
+                std::array<double, 4> margins{};
+                if (!s.finished) {
+                    auto estates = inspectDuel(s);
+                    if (!reachesSettlement && !shortLead) shortLead = projectedLead(s, estates, version);
+                    playRounds(s, treeLimit - completed, version, planner.scratch, moves, estates, false, stats);
+                    if (!s.finished) {
+                        const double lead = (shortLead.value() + projectedLead(s, estates, version)) * 0.5;
+                        margins = {lead, -lead, 0, 0};
+                    }
+                }
+                if (s.finished) margins = leafMargins(s, false);
+                if (deferred) {
+                    std::lock_guard<ParallelNode> lock(*owner);
+                    if (deferred->firstMove < 0) throw std::logic_error("missing rollout");
+                    deferred->firstTotal = margins[deferredSeat];
+                    deferred->building = false;
+                }
+                for (auto it = path.rbegin(); it != path.rend(); ++it) {
+                    std::lock_guard<ParallelNode> lock(*it->node);
+                    Edge* e = it->edge;
+                    if (e->pending == e->visits) ++it->node->tried;
+                    --e->pending;
+                    e->total += margins[it->seat];
+                }
+                ++stats->simulations;
+                stats->treeActions += treeDepth;
+                stats->maxTreeDepth = std::max(stats->maxTreeDepth, treeDepth);
+                stats->opponentPaths += opponentInTree;
+                stats->nextRoundPaths += nextRoundDepth > 0;
+                stats->simulatedPhaseEnds += s.finished || s.phase != root.phase;
+                stats->opponentTurnPaths += opponentTurn;
+                stats->nextRoundCompared += nextRoundTurns >= 2 && compared == 3;
+                stats->thirdRoundCompared += nextRoundTurns >= 4 && thirdCompared == 3;
+                stats->fourthRoundCompared += nextRoundTurns >= 6 && fourthCompared == 3;
+                auto countDepth = [](std::vector<int>& counts, int depth) {
+                    if (depth >= static_cast<int>(counts.size())) counts.resize(depth + 1);
+                    ++counts[depth];
+                };
+                countDepth(stats->nextRoundDepthCounts, nextRoundDepth);
+                countDepth(stats->turnDepthCounts, treeTurns);
+                countDepth(stats->nextRoundTurnDepthCounts, nextRoundTurns);
+            }
+        } catch (...) {
+            arena.error = std::current_exception();
+            failed.store(true);
+        }
+    };
+    std::thread threads[workers - 1];
+    try {
+        for (int i = 1; i < workers; ++i)
+            threads[i - 1] = std::thread(run, i);
+    } catch (...) {
+        failed.store(true);
+        for (auto& t : threads)
+            if (t.joinable()) t.join();
+        throw;
+    }
+    run(0);
+    for (auto& t : threads)
+        if (t.joinable()) t.join();
+    RootTrialStats all{};
+    auto add = [](auto& a, const auto& b) {
+        if (a.size() < b.size()) a.resize(b.size());
+        for (size_t j = 0; j < b.size(); ++j)
+            a[j] += b[j];
+    };
+    for (int i = 0; i < workers; i++) {
+        const auto& arena = arenas[i];
+        if (arena.error) std::rethrow_exception(arena.error);
+        const auto& q = arena.data;
+        all.perWorker.push_back(q.simulations);
+        all.collisions += arena.collisions;
+        all.maxTreeDepth = std::max(all.maxTreeDepth, q.maxTreeDepth);
+        all.simulations += q.simulations;
+        all.treeActions += q.treeActions;
+        all.branchingDecisions += q.branchingDecisions;
+        all.opponentPaths += q.opponentPaths;
+        all.nextRoundPaths += q.nextRoundPaths;
+        all.reusedReveals += q.reusedReveals;
+        all.reusedProjections += q.reusedProjections;
+        all.firstReplays += q.firstReplays;
+        all.nextRoundCompared += q.nextRoundCompared;
+        all.nextRoundForced += q.nextRoundForced;
+        all.nextRoundNewMoves += q.nextRoundNewMoves;
+        all.thirdRoundPaths += q.thirdRoundPaths;
+        all.thirdRoundCompared += q.thirdRoundCompared;
+        all.fourthRoundPaths += q.fourthRoundPaths;
+        all.fourthRoundCompared += q.fourthRoundCompared;
+        all.fifthRoundPaths += q.fifthRoundPaths;
+        all.sixthRoundPaths += q.sixthRoundPaths;
+        all.treePhaseEnds += q.treePhaseEnds;
+        all.simulatedPhaseEnds += q.simulatedPhaseEnds;
+        all.lastTurnChecks += q.lastTurnChecks;
+        all.lastTurnImprovements += q.lastTurnImprovements;
+        all.opponentTurnPaths += q.opponentTurnPaths;
+        all.trialVisits += q.trialVisits;
+        add(all.turnDepthCounts, q.turnDepthCounts);
+        add(all.nextRoundTurnDepthCounts, q.nextRoundTurnDepthCounts);
+        add(all.nextRoundDepthCounts, q.nextRoundDepthCounts);
+    }
+    auto validate = [](const ParallelNode& node) {
+        int visits = 0, tried = 0;
+        for (const auto& e : node.edges) {
+            if (e.pending || !std::isfinite(e.total)) throw std::logic_error("bad edge");
+            visits += e.visits;
+            tried += e.visits > 0;
+#ifdef AUDIT_SHARED
+            for (const auto& o : e.outcomes)
+                if (o.second.building) throw std::logic_error("unfinished outcome");
+#endif
+        }
+        if (node.visits != visits || node.tried != tried) throw std::logic_error("unbalanced node");
+    };
+    validate(head);
+#ifdef AUDIT_SHARED
+    for (const auto& a : arenas)
+        for (const auto& node : a.nodes)
+            validate(node);
+#endif
+    if (head.visits != all.simulations) throw std::logic_error("lost simulations");
+    all.rootMoves = head.edges.size();
+    all.rootVisited = head.tried;
+    const auto& best = *std::max_element(head.edges.begin(), head.edges.end(), lessVisited);
+    all.shortChoice = best.legalIndex;
+    if (output) *output = std::move(all);
+    const std::deque<InformationSet> empty;
+    return skipWastedBuy(root, legal, best, empty, reachesSettlement);
+}
+
 } // namespace
 
 double planningMargin(const State& s) {
@@ -2276,6 +2703,12 @@ double heuristicPlayerValue(const State& state, int seat) {
 int choose_action(const State& state, int difficulty, MctsBudget budget, DuelSearch version, RootTrialStats* stats) {
     const auto start = std::chrono::steady_clock::now();
     if (stats) *stats = {};
+    if (budget.sharedTree &&
+        (version != DuelSearch::CatBoost || difficulty != 2 || state.players.size() != 2 ||
+         budget.futureTurns != FutureTurns::Off || budget.lastRoll || budget.checkLastTurn ||
+         budget.finale != DuelFinale::Default || budget.horizon != DuelHorizon::Default ||
+         budget.fullTurns || budget.deepActions || budget.deeperActions || budget.pureMcts))
+        throw std::invalid_argument("共享树只支持双人高级档 CatBoost，不能混用其他搜索实验。");
     if (budget.turnScope != TurnScope::All && budget.turnBeam == 4)
         throw std::invalid_argument("限定整回合加宽范围需要束宽 8 或 16。");
     if ((budget.turnBeam != 4 || budget.turnPace != TurnPace::Default) &&
@@ -2312,6 +2745,12 @@ int choose_action(const State& state, int difficulty, MctsBudget budget, DuelSea
             const int pick = solver.bestMove(state);
             if (pick >= 0) return pick;
         }
+        // Preserve the existing last-die review in round 24 and exact endgame fallback.
+        const auto& used = state.players[state.active].used;
+        const bool reviewStep = state.phase == 5 && state.round == 4 && state.turnIndex == 1 &&
+            state.effect == Effect::None && used[0] != used[1] && budget.maxSimulations >= 640;
+        if (budget.sharedTree && !lastRound && !reviewStep && budget.maxSimulations >= 4)
+            return sharedSearch(state, legal, seed, budget, start, stats);
         return informationSetSearch(state, legal, seed, budget, start, difficulty == 4, version,
                                     nullptr, {}, 0, stats);
     }

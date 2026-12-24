@@ -54,8 +54,10 @@ ValueFeatures valueFeatures(const State& s, int seat) {
     ValueFeatures f{};
     const Player& p = s.players.at(seat);
     const auto& cells = board(p.map);
-    const auto& region = regions(p.map);
-    const auto& adjacent = neighbors();
+    const auto& index = boardIndex(p.map);
+    PlacementIndex sitesIndex(index);
+    BuildingCounts buildings{};
+    int species = 0;
     const int roundsLeft = 5 * (5 - s.phase) + 5 - s.round;
     const bool turnLeft = !s.finished &&
         std::find(s.order.begin() + s.turnIndex, s.order.end(), seat) != s.order.end();
@@ -78,16 +80,13 @@ ValueFeatures valueFeatures(const State& s, int seat) {
     f[TypesSold] = std::count_if(p.sold.begin(), p.sold.end(), [](int n) { return n > 0; }) / 6.f;
     f[EarnedScore] = p.score / 200.f;
     f[RemainingDieAdjustments] = p.workers * (p.knowledge[8] ? 2 : 1) / 10.f;
-    f[ScoringKnowledgePoints] = endPoints(p).knowledge / 25.f;
     if (active && s.effect != Effect::None && s.effect <= Effect::Ship)
         f[PendingEffect + static_cast<int>(s.effect) - 1] = 1.f;
     for (int id = 1; id <= 26; ++id) f[Knowledge + id - 1] = p.knowledge[id];
 
-    std::array<bool, 37> frontier{};
     std::array<int, 37> filled{};
     std::array<int, 6> missing{};
     std::array<std::array<int, Geese + 1>, 37> herds{};
-    std::array<bool, 37> hasInn{};
     for (int i = 0; i < 37; ++i) {
         if (!p.estate[i]) {
             ++missing[static_cast<int>(cells[i].color)];
@@ -96,25 +95,32 @@ ValueFeatures valueFeatures(const State& s, int seat) {
         const Tile& t = *p.estate[i];
         f[EstateSize] += 1.f / 37;
         f[BuiltColor + static_cast<int>(cells[i].color)] += 0.125f;
-        for (int next : adjacent[i]) frontier[next] = true;
-        const int group = region[i].front();
+        sitesIndex.add(i, t);
+        const int group = index.head[i];
         ++filled[group];
-        if (t.color == Color::Inn) hasInn[group] = true;
-        if (t.color == Color::Pasture) herds[group][t.kind] += t.count + int(p.knowledge[7]);
+        if (t.color == Color::Building) ++buildings[t.kind];
+        if (t.color == Color::Pasture) {
+            herds[group][t.kind] += t.count + int(p.knowledge[7]);
+            species |= 1 << t.kind;
+        }
         if (t.color == Color::Mine) f[FutureMineIncome] += (6 - s.phase) / 10.f;
     }
 
+    f[ScoringKnowledgePoints] = endPoints(p, buildings, __builtin_popcount(species)).knowledge / 25.f;
+
     std::array<Sites, innSites + 1> sites{};
     std::array<bool, 6> faces{};
-    for (int i = 0; i < 37; ++i) {
-        if (!frontier[i] || p.estate[i]) continue;
+    // The placement mask visits only empty frontier cells, in board order.
+    for (CellMask mask = sitesIndex.open; mask; mask &= mask - 1) {
+        const int i = firstCell(mask);
         const Color color = cells[i].color;
         const int c = static_cast<int>(color);
         f[OpenColor + c] += 0.125f;
         faces[cells[i].die - 1] = true;
-        const int group = region[i].front();
-        const int size = static_cast<int>(region[i].size());
-        const int printed = size + (hasInn[group] && size < 8);
+        const int group = index.head[i];
+        const int size = index.size[i];
+        const bool hasInn = sitesIndex.innRegions & cellBit(i);
+        const int printed = size + (hasInn && size < 8);
         const int completion = size == filled[group] + 1 ? printed * (printed + 1) / 2 + 12 - 2 * s.phase : 0;
         f[OneTileRegionPoints] += completion / 50.f;
         if (missing[c] == 1 && s.bonusClaims[c] < 2) f[ColorBonusesInReach] += 0.5f;
@@ -122,7 +128,7 @@ ValueFeatures valueFeatures(const State& s, int seat) {
         const int end = color == Color::Building ? (s.expansions ? Crane : Watchtower) : 0;
         const int cost0 = die[0] ? placementWorkerCost(p, 0, i) : 1000;
         const int cost1 = die[1] ? placementWorkerCost(p, 1, i) : 1000;
-        if ((s.expansions & Inns) && !hasInn[group]) {
+        if ((s.expansions & Inns) && !hasInn) {
             auto& option = sites[innSites];
             option.open = true;
             option.minCost[0] = std::min(option.minCost[0], cost0);
@@ -132,7 +138,7 @@ ValueFeatures valueFeatures(const State& s, int seat) {
         }
         for (int kind = begin; kind <= end; ++kind) {
             const Tile t{color, kind};
-            if (color == Color::Building && !canPlaceTile(p, t, i)) continue;
+            if (color == Color::Building && !(sitesIndex.allowed(p, t) & cellBit(i))) continue;
             Sites& option = sites[siteType(t)];
             option.open = true;
             option.minCost[0] = std::min(option.minCost[0], cost0);

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -23,6 +23,38 @@ function standardLibraryFlags(compiler) {
   if (sdk.status !== 0) return []
   const headers = join(sdk.stdout.trim(), 'usr/include/c++/v1')
   return existsSync(join(headers, 'array')) ? ['-isystem', headers] : []
+}
+
+// Profile only the engine on this machine. Keep normal builds independent of LLVM.
+function buildProfiled(file) {
+  const compiler = process.env.CXX || 'clang++'
+  const inputs = readFileSync(file, 'utf8').split(/\r?\n/).filter(line => line.trim())
+  if (!inputs.length) throw Error('PGO 需要双人高级回放输入，每行一个局面。')
+  mkdirSync(join(root, 'build'), { recursive: true })
+  const tmp = mkdtempSync(join(root, 'build', 'profile-'))
+  const engine = join(tmp, 'burgundy')
+  const profile = join(tmp, 'search.profdata')
+  const args = ['-std=c++17', '-O3', '-pthread', ...standardLibraryFlags(compiler),
+    '-Icpp', ...base, 'cpp/bridge.cpp', '-o', engine]
+  try {
+    run(compiler, [...args, '-fprofile-generate', '-fprofile-update=atomic'])
+    for (const input of inputs) {
+      const sample = spawnSync(engine, ['--duel-shared', '--fixed-simulations', '768', '--search-stats'], {
+        cwd: root, input: input + '\n', encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+        env: { ...process.env, LLVM_PROFILE_FILE: join(tmp, '%m.profraw') },
+      })
+      if (sample.error) throw sample.error
+      if (sample.status !== 0 || !JSON.parse(sample.stdout).searchStats) throw Error('PGO 回放输入无效。')
+    }
+    const raw = readdirSync(tmp).filter(name => name.endsWith('.profraw')).map(name => join(tmp, name))
+    const merge = ['merge', '-o', profile, ...raw]
+    if (process.platform === 'darwin') run('xcrun', ['llvm-profdata', ...merge])
+    else run('llvm-profdata', merge)
+    run(compiler, [...args, '-fprofile-use=' + profile])
+    renameSync(engine, join(root, 'build', 'burgundy'))
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
 }
 
 export function build(test = false) {
@@ -53,6 +85,7 @@ export function build(test = false) {
     run(compiler, [
       '-std=c++17',
       '-O3',
+      '-pthread',
       '-Wall',
       '-Wextra',
       ...standardLibraryFlags(compiler),
@@ -66,5 +99,7 @@ export function build(test = false) {
   if (test) run(binary, [])
   return binary
 }
-if (process.argv[1] === fileURLToPath(import.meta.url))
-  build(process.argv.includes('--test'))
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === '--pgo') buildProfiled(process.argv[3])
+  else build(process.argv.includes('--test'))
+}
